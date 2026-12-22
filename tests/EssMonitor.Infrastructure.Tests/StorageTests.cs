@@ -3,6 +3,7 @@ using System.Text;
 using EssMonitor.Core.Models;
 using EssMonitor.Infrastructure.Control;
 using EssMonitor.Infrastructure.Storage;
+using EssMonitor.Protocol.Bms;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -16,7 +17,7 @@ public sealed class StorageTests : IDisposable
     private string DbPath => Path.Combine(_dir, "test.db");
 
     private static EssSample Sample(int second) =>
-        new(T0.AddSeconds(second), 790.5, -45.6, 55.5, -36, -36.6, 3312, 3301, 28, 25, "Running");
+        new(T0.AddSeconds(second), 790.5, -45.6, 55.5, -36, -36.6, 3312, 3301, 28, 25, "Running", 123.4, 98.7);
 
     public void Dispose()
     {
@@ -82,6 +83,82 @@ public sealed class StorageTests : IDisposable
         await recorder.FlushAsync();
         Assert.Null(recorder.LastError);
         Assert.Single(await repo.QuerySamplesAsync(T0, T0.AddHours(1)));
+    }
+
+    [Fact]
+    public async Task CellVoltagesRoundTripAndAreDownsampled()
+    {
+        var repo = new EssRepository(DbPath);
+        await repo.InitializeAsync();
+        var cells = Enumerable.Range(0, 240).Select(i => (ushort)(3300 + i)).ToArray();
+        await repo.WriteAsync([], [], [], Enumerable.Range(0, 100).Select(i => new CellSample(T0.AddSeconds(i * 30), cells)).ToList());
+
+        var all = await repo.QueryCellsAsync(T0, T0.AddHours(1));
+        Assert.Equal(100, all.Count);
+        Assert.Equal(cells, all[0].CellsMv);
+        Assert.InRange((await repo.QueryCellsAsync(T0, T0.AddHours(1), maxPoints: 20)).Count, 10, 21);
+    }
+
+    [Fact]
+    public async Task RetentionRemovesOldMeasurementsButKeepsAlarms()
+    {
+        var repo = new EssRepository(DbPath);
+        await repo.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var old = now.AddDays(-100);
+        await repo.WriteAsync(
+            Enumerable.Range(0, 6_000).Select(i => Sample(0) with { Time = old.AddSeconds(i) }).Append(Sample(0) with { Time = now }).ToList(),
+            [new AlarmEvent(old, "CELL_OV_2", AlarmLevel.Critical, "旧告警")], [],
+            [new CellSample(old, new ushort[240]), new CellSample(now, new ushort[240])]);
+
+        await using (var recorder = new EssRecorder(repo, NullLogger<EssRecorder>.Instance) { RetentionDays = 30 })
+        {
+            recorder.Start();
+            for (var i = 0; i < 100 && (await repo.QuerySamplesAsync(old, now)).Count != 1; i++)
+            {
+                await Task.Delay(50);
+            }
+        }
+
+        Assert.Single(await repo.QuerySamplesAsync(old, now));
+        Assert.Single(await repo.QueryCellsAsync(old, now));
+        Assert.Single(await repo.QueryAlarmsAsync(old, now));
+    }
+
+    [Fact]
+    public async Task UpgradesDatabaseCreatedByOlderVersion()
+    {
+        await using (var db = new SqliteConnection($"Data Source={DbPath}"))
+        {
+            await db.OpenAsync();
+            await using var command = db.CreateCommand();
+            command.CommandText = $"""
+                CREATE TABLE sample (time INTEGER NOT NULL, voltage REAL NOT NULL, current REAL NOT NULL, soc REAL NOT NULL,
+                    battery_kw REAL NOT NULL, grid_kw REAL NOT NULL, max_cell INTEGER NOT NULL, min_cell INTEGER NOT NULL,
+                    max_temp REAL NOT NULL, min_temp REAL NOT NULL, state TEXT NOT NULL);
+                INSERT INTO sample VALUES ({T0.ToUnixTimeMilliseconds()}, 790, 0, 50, 0, 0, 3300, 3290, 25, 24, 'Stopped');
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var repo = new EssRepository(DbPath);
+        await repo.InitializeAsync();
+        await repo.InitializeAsync(); // 重复执行不出错
+        await repo.WriteAsync([Sample(10)], [], []);
+
+        var samples = await repo.QuerySamplesAsync(T0, T0.AddMinutes(1));
+        Assert.Equal([0, 123.4], samples.Select(s => s.ChargedKwh));
+    }
+
+    [Fact]
+    public void ExternalDbcReportsWhatIsMissing()
+    {
+        var path = Path.Combine(_dir, "bad.dbc");
+        File.WriteAllText(path, "BO_ 100 BMS_Status: 8 BMS\n SG_ Soc : 0|8@1+ (1,0) [0|100] \"%\" EMS\n");
+        var message = Assert.Throws<FormatException>(() => BmsProtocol.LoadExternal(path)).Message;
+        Assert.Contains("BMS_Status.PackVoltage", message);
+        Assert.Contains("EMS_Control", message);
+        Assert.DoesNotContain("BMS_Status.Soc、", message);
     }
 
     [Fact]

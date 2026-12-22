@@ -11,17 +11,32 @@ namespace EssMonitor.Infrastructure.Storage;
 public sealed class EssRecorder(EssRepository repository, ILogger<EssRecorder> logger) : IAsyncDisposable
 {
     private const int MaxPendingSamples = 36_000; // 约 10 小时
+    private const int MaxPendingCells = 2_000;
 
     private readonly ConcurrentQueue<EssSample> _samples = new();
     private readonly ConcurrentQueue<AlarmEvent> _alarms = new();
     private readonly ConcurrentQueue<OperationLog> _operations = new();
+    private readonly ConcurrentQueue<CellSample> _cells = new();
     private readonly SemaphoreSlim _flushLock = new(1, 1);
     private readonly CancellationTokenSource _cts = new();
     private Task? _loop;
     private bool _initialized;
+    private volatile int _retentionDays;
+    private long _nextCleanup;
 
     /// <summary>最近一次写库失败的原因，成功后清空。</summary>
     public string? LastError { get; private set; }
+
+    /// <summary>运行数据保留天数，0 为永久。修改后下一个写库周期就清理一次，之后每小时一次。</summary>
+    public int RetentionDays
+    {
+        get => _retentionDays;
+        set
+        {
+            _retentionDays = Math.Max(0, value);
+            Interlocked.Exchange(ref _nextCleanup, 0);
+        }
+    }
 
     public void Start() => _loop ??= Task.Run(LoopAsync);
 
@@ -31,6 +46,15 @@ public sealed class EssRecorder(EssRepository repository, ILogger<EssRecorder> l
         while (_samples.Count > MaxPendingSamples)
         {
             _samples.TryDequeue(out _);
+        }
+    }
+
+    public void Post(CellSample sample)
+    {
+        _cells.Enqueue(sample);
+        while (_cells.Count > MaxPendingCells)
+        {
+            _cells.TryDequeue(out _);
         }
     }
 
@@ -51,9 +75,11 @@ public sealed class EssRecorder(EssRepository repository, ILogger<EssRecorder> l
             }
 
             var (samples, alarms, operations) = (_samples.ToArray(), _alarms.ToArray(), _operations.ToArray());
-            if (samples.Length + alarms.Length + operations.Length > 0)
+            var cells = _cells.ToArray();
+            if (samples.Length + alarms.Length + operations.Length + cells.Length > 0)
             {
-                await repository.WriteAsync(samples, alarms, operations);
+                await repository.WriteAsync(samples, alarms, operations, cells);
+                Remove(_cells, cells);
                 Remove(_samples, samples);
                 Remove(_alarms, alarms);
                 Remove(_operations, operations);
@@ -98,6 +124,29 @@ public sealed class EssRecorder(EssRepository repository, ILogger<EssRecorder> l
         }
     }
 
+    private async Task CleanupIfDueAsync(CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (_retentionDays == 0 || !_initialized || now.ToUnixTimeMilliseconds() < Interlocked.Read(ref _nextCleanup))
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _nextCleanup, now.AddHours(1).ToUnixTimeMilliseconds());
+        try
+        {
+            var deleted = await repository.DeleteBeforeAsync(now.AddDays(-_retentionDays), ct);
+            if (deleted > 0)
+            {
+                logger.LogInformation("已清理 {Count} 条超过 {Days} 天的运行数据", deleted, _retentionDays);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "清理过期数据失败");
+        }
+    }
+
     private async Task LoopAsync()
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
@@ -106,6 +155,7 @@ public sealed class EssRecorder(EssRepository repository, ILogger<EssRecorder> l
             do
             {
                 await FlushAsync();
+                await CleanupIfDueAsync(_cts.Token);
             }
             while (await timer.WaitForNextTickAsync(_cts.Token));
         }

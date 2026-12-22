@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using EssMonitor.Protocol.Bms;
+using EssMonitor.Protocol.Can;
 using EssMonitor.Protocol.Pcs;
 using NModbus;
 
@@ -23,6 +25,9 @@ public sealed record SimulatorOptions
     public double Speed { get; init; } = 1;
 
     public double CorruptRate { get; init; }
+
+    /// <summary>BMS 使用的 DBC，默认用内置的。</summary>
+    public DbcDatabase Dbc { get; init; } = BmsProtocol.Dbc;
 
     public FaultScenario Fault { get; init; }
 
@@ -59,7 +64,7 @@ public sealed class SimulatorHost : IAsyncDisposable
 
     public void Start()
     {
-        var can = new BmsCanServer(Plant, _log, _options.CorruptRate);
+        var can = new BmsCanServer(Plant, _log, _options.CorruptRate, _options.Dbc);
         if (_canListener is not null)
         {
             _canListener.Start();
@@ -127,6 +132,8 @@ public sealed class SimulatorHost : IAsyncDisposable
         _ = network.ListenAsync().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
 
         ushort lastRun = 0;
+        ushort lastHeartbeat = 0;
+        var heartbeatAt = Environment.TickCount64;
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
         while (await timer.WaitForNextTickAsync(ct))
         {
@@ -143,6 +150,19 @@ public sealed class SimulatorHost : IAsyncDisposable
                 lastRun = control[0];
                 Plant.SetPcs(lastRun == 1);
                 _log(lastRun == 1 ? "PCS 启动" : "PCS 停机");
+            }
+
+            if (control[3] != lastHeartbeat || lastRun == 0)
+            {
+                lastHeartbeat = control[3];
+                heartbeatAt = Environment.TickCount64;
+            }
+            else if (control[4] > 0 && Environment.TickCount64 - heartbeatAt > control[4] * 1000L)
+            {
+                lastRun = 0;
+                registers.WritePoints(PcsRegisterMap.RunCommand, [0]);
+                Plant.TripWatchdog();
+                _log($"看门狗超时：{control[4]} 秒没有收到上位机心跳，PCS 自行停机");
             }
 
             Plant.SetPower(PcsRegisterMap.DecodeSetpoint(control[1]));

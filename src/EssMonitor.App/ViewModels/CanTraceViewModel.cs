@@ -49,6 +49,9 @@ public sealed partial class CanTraceViewModel : ObservableObject
     private readonly ConcurrentDictionary<uint, Entry> _entries = new();
     private readonly Dictionary<uint, CanTraceItem> _items = [];
 
+    /// <summary>解析用的 DBC，连接时设为实际使用的那份。</summary>
+    public DbcDatabase Dbc { get; set; } = BmsProtocol.Dbc;
+
     public ObservableCollection<CanTraceItem> Items { get; } = [];
 
     /// <summary>隐藏 68 个电芯、温度分帧，只看汇总报文。</summary>
@@ -133,15 +136,15 @@ public sealed partial class CanTraceViewModel : ObservableObject
         id - BmsProtocol.CellVoltageBaseId < BmsProtocol.CellFrameCount ||
         id - BmsProtocol.TemperatureBaseId < BmsProtocol.TemperatureFrameCount;
 
-    private static string DescribeName(CanFrame frame) =>
-        BmsProtocol.Dbc.Find(frame)?.Name
+    private string DescribeName(CanFrame frame) =>
+        Dbc.Find(frame)?.Name
         ?? (frame.Id - BmsProtocol.CellVoltageBaseId is var c and < BmsProtocol.CellFrameCount ? $"CellVoltages[{c}]"
             : frame.Id - BmsProtocol.TemperatureBaseId is var t and < BmsProtocol.TemperatureFrameCount ? $"Temperatures[{t}]"
             : "未知");
 
-    private static string Decode(CanFrame frame)
+    private string Decode(CanFrame frame)
     {
-        if (BmsProtocol.Dbc.Find(frame) is not { } message || frame.Data.Length < message.Length)
+        if (Dbc.Find(frame) is not { } message || frame.Data.Length < message.Length)
         {
             return "";
         }

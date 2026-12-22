@@ -33,6 +33,7 @@ public sealed class BmsClient : IDisposable
     }
 
     private readonly ICanBus _bus;
+    private readonly DbcDatabase _dbc;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
     private readonly object _lock = new();
@@ -48,8 +49,9 @@ public sealed class BmsClient : IDisposable
     private long _lost;
     private int _sequence;
 
-    public BmsClient(ICanBus bus, ILogger logger, TimeProvider? time = null)
+    public BmsClient(ICanBus bus, ILogger logger, TimeProvider? time = null, DbcDatabase? dbc = null)
     {
+        _dbc = dbc ?? BmsProtocol.Dbc;
         _bus = bus;
         _logger = logger;
         _time = time ?? TimeProvider.System;
@@ -114,7 +116,7 @@ public sealed class BmsClient : IDisposable
         var sequence = (byte)Interlocked.Increment(ref _sequence);
         var tcs = new TaskCompletionSource<BmsAckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[sequence] = tcs;
-        var frame = BmsProtocol.Dbc["EMS_Control"].Encode(("Command", (byte)command), ("Sequence", sequence));
+        var frame = _dbc["EMS_Control"].Encode(("Command", (byte)command), ("Sequence", sequence));
         try
         {
             for (var attempt = 1; attempt <= 3; attempt++)
@@ -149,7 +151,7 @@ public sealed class BmsClient : IDisposable
                 return;
             }
 
-            if (BmsProtocol.Dbc.Find(frame) is not { } message || frame.Data.Length < message.Length)
+            if (_dbc.Find(frame) is not { } message || frame.Data.Length < message.Length)
             {
                 return; // 总线上可能有其他设备的报文
             }

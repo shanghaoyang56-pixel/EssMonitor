@@ -14,6 +14,7 @@ public sealed class PcsClient : IAsyncDisposable
 {
     public static readonly TimeSpan OfflineTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(10);
 
     private readonly string _host;
@@ -31,6 +32,9 @@ public sealed class PcsClient : IAsyncDisposable
     private volatile PcsSnapshot _snapshot = new();
     private long _lastPoll;
     private long _errors;
+    private int _heartbeat;
+    private int _heartbeatWritten;
+    private long _heartbeatWrittenAt;
 
     public PcsClient(string host, int port, byte unitId, ILogger logger, TimeProvider? time = null)
     {
@@ -61,6 +65,15 @@ public sealed class PcsClient : IAsyncDisposable
 
     public Task SetPowerAsync(double kw, CancellationToken ct = default) =>
         WriteAsync(PcsRegisterMap.PowerSetpoint, PcsRegisterMap.EncodeSetpoint(kw), ct);
+
+    public Task SetWatchdogAsync(TimeSpan timeout, CancellationToken ct = default) =>
+        WriteAsync(PcsRegisterMap.WatchdogTimeout, (ushort)Math.Clamp(timeout.TotalSeconds, 0, ushort.MaxValue), ct);
+
+    /// <summary>
+    /// 由控制主循环每个周期调用，表示控制逻辑还活着；实际由轮询循环每秒写一次寄存器。
+    /// 这样不只是进程退出，主循环卡死也会让 PCS 的看门狗动作。
+    /// </summary>
+    public void Beat() => Interlocked.Increment(ref _heartbeat);
 
     public Task ResetFaultAsync(CancellationToken ct = default) => WriteAsync(PcsRegisterMap.FaultReset, 1, ct);
 
@@ -181,6 +194,13 @@ public sealed class PcsClient : IAsyncDisposable
         {
             var measurements = await master.ReadHoldingRegistersAsync(_unitId, PcsRegisterMap.MeasurementStart, PcsRegisterMap.MeasurementLength);
             var control = await master.ReadHoldingRegistersAsync(_unitId, PcsRegisterMap.ControlStart, PcsRegisterMap.ControlLength);
+            var beat = Volatile.Read(ref _heartbeat);
+            if (beat != _heartbeatWritten && _time.GetElapsedTime(_heartbeatWrittenAt) >= HeartbeatInterval)
+            {
+                await master.WriteSingleRegisterAsync(_unitId, PcsRegisterMap.Heartbeat, unchecked((ushort)beat));
+                (_heartbeatWritten, _heartbeatWrittenAt) = (beat, _time.GetTimestamp());
+            }
+
             _snapshot = PcsRegisterMap.DecodeMeasurements(measurements, control[1], _time.GetUtcNow());
             Interlocked.Exchange(ref _lastPoll, _time.GetTimestamp());
         }

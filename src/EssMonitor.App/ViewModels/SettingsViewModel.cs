@@ -1,9 +1,11 @@
 using System.IO.Ports;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using EssMonitor.App.Services;
 using EssMonitor.Infrastructure;
 using EssMonitor.Infrastructure.Alarms;
 using EssMonitor.Infrastructure.Storage;
+using EssMonitor.Protocol.Bms;
 
 namespace EssMonitor.App.ViewModels;
 
@@ -23,14 +25,17 @@ public sealed partial class ThresholdRow(string name, string unit, double value,
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly SettingsStore _store;
+    private readonly IDialogService _dialogs;
 
-    public SettingsViewModel(SettingsStore store, EssRepository repository)
+    public SettingsViewModel(SettingsStore store, EssRepository repository, IDialogService dialogs)
     {
+        _dialogs = dialogs;
         _store = store;
         DatabasePath = repository.DatabasePath;
         var s = store.Load();
         (_useSerialCan, _canHost, _canPort, _serialPort, _baudRate) = (s.UseSerialCan, s.CanHost, s.CanPort, s.SerialPort, s.BaudRate);
         (_pcsHost, _pcsPort, _pcsUnitId, _minSoc, _maxSoc) = (s.PcsHost, s.PcsPort, s.PcsUnitId, s.MinSoc, s.MaxSoc);
+        (_dbcFile, _watchdogSeconds, _retentionDays) = (s.DbcFile, s.WatchdogSeconds, s.RetentionDays);
 
         var t = s.Thresholds;
         Thresholds =
@@ -91,6 +96,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private byte _pcsUnitId;
 
+    /// <summary>外部 DBC，空为内置。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DbcText))]
+    private string _dbcFile;
+
+    public string DbcText => DbcFile.Length == 0 ? "内置 bms.dbc" : DbcFile;
+
+    [ObservableProperty]
+    private int _watchdogSeconds;
+
+    [ObservableProperty]
+    private int _retentionDays;
+
     [ObservableProperty]
     private double _minSoc;
 
@@ -107,8 +125,32 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         UseSerialCan = UseSerialCan, CanHost = CanHost.Trim(), CanPort = CanPort, SerialPort = SerialPort, BaudRate = BaudRate,
         PcsHost = PcsHost.Trim(), PcsPort = PcsPort, PcsUnitId = PcsUnitId, MinSoc = MinSoc, MaxSoc = MaxSoc,
+        DbcFile = DbcFile, WatchdogSeconds = WatchdogSeconds, RetentionDays = RetentionDays,
         Thresholds = Thresholds.Aggregate(new AlarmThresholds(), (t, row) => row.ApplyTo(t)),
     };
+
+    [RelayCommand]
+    private void BrowseDbc()
+    {
+        if (_dialogs.OpenFile("DBC 文件|*.dbc|所有文件|*.*") is not { } path)
+        {
+            return;
+        }
+
+        try
+        {
+            BmsProtocol.LoadExternal(path); // 选中时就检查，不等到连接设备才发现缺信号
+            DbcFile = path;
+            (Message, HasError) = ("DBC 检查通过，保存后下次连接生效", false);
+        }
+        catch (Exception ex) when (ex is FormatException or System.IO.IOException or UnauthorizedAccessException)
+        {
+            (Message, HasError) = ($"DBC 不可用：{ex.Message}", true);
+        }
+    }
+
+    [RelayCommand]
+    private void ResetDbc() => DbcFile = "";
 
     [RelayCommand]
     private void Save()
@@ -128,7 +170,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     private static string? Validate(StationSettings s)
     {
         var t = s.Thresholds;
-        return s.MinSoc is < 0 or > 100 || s.MaxSoc is < 0 or > 100 || s.MinSoc + 5 > s.MaxSoc ? "SOC 上限至少要比下限高 5%，且都在 0–100 之间"
+        return s.WatchdogSeconds is < 0 or > 600 ? "看门狗时限应在 0–600 秒之间"
+            : s.RetentionDays < 0 ? "保留天数不能为负"
+            : s.MinSoc is < 0 or > 100 || s.MaxSoc is < 0 or > 100 || s.MinSoc + 5 > s.MaxSoc ? "SOC 上限至少要比下限高 5%，且都在 0–100 之间"
             : t.CellHighWarningMv > t.CellHighCriticalMv || t.CellSpreadWarningMv > t.CellSpreadCriticalMv ||
               t.TemperatureHighWarning > t.TemperatureHighCritical ? "过压、压差、高温的一级阈值不能高于二级"
             : t.CellLowWarningMv < t.CellLowCriticalMv || t.InsulationWarningKohm < t.InsulationCriticalKohm ? "欠压、绝缘的一级阈值不能低于二级"

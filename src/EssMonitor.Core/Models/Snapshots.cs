@@ -100,4 +100,9 @@ public sealed record EssSample(
     int MinCellMv,
     double MaxTemperature,
     double MinTemperature,
-    string State);
+    string State,
+    double ChargedKwh = 0,
+    double DischargedKwh = 0);
+
+/// <summary>某一时刻全部电芯的电压（mV），定期存库，用于追溯单节电芯和分析一致性。</summary>
+public sealed record CellSample(DateTimeOffset Time, IReadOnlyList<ushort> CellsMv);

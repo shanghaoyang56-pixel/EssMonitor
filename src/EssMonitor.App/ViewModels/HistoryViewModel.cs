@@ -84,7 +84,7 @@ public sealed partial class HistoryViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanRun))]
     private async Task ExportAsync()
     {
-        if (_dialogs.SaveCsv($"ess_{DateTime.Now:yyyyMMdd_HHmmss}.csv") is not { } path)
+        if (_dialogs.SaveFile("CSV 文件|*.csv", $"ess_{DateTime.Now:yyyyMMdd_HHmmss}.csv") is not { } path)
         {
             return;
         }

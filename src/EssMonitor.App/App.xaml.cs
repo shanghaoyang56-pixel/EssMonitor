@@ -58,6 +58,7 @@ public partial class App : Application
                 services.AddSingleton<ScheduleViewModel>();
                 services.AddSingleton<SettingsViewModel>();
                 services.AddSingleton<HistoryViewModel>();
+                services.AddSingleton<CellAnalysisViewModel>();
                 services.AddSingleton<MainViewModel>();
                 services.AddSingleton<MainWindow>();
             })

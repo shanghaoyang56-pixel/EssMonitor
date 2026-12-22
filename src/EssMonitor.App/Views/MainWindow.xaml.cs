@@ -18,6 +18,7 @@ public partial class MainWindow : Window
         // 图表控件只能在 View 里操作：ViewModel 推数据，这里负责画。
         viewModel.SamplesArrived += LiveCharts.Append;
         viewModel.ChartsResetRequested += LiveCharts.Clear;
+        viewModel.CellAnalysis.CellSelected += CellChart.Show;
         viewModel.History.Loaded += HistoryCharts.Load;
         viewModel.Schedule.Applied += PlanChart.Show;
         PlanChart.Show(viewModel.Schedule.Current);

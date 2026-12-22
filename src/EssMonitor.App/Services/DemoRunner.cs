@@ -20,6 +20,7 @@ public static class DemoRunner
         try
         {
             Directory.CreateDirectory(directory);
+            vm.CellSampleInterval = TimeSpan.FromSeconds(1);
             vm.ConnectCommand.Execute(null);
             await WaitAsync(() => vm.StartCommand.CanExecute(null), "连接设备");
 
@@ -32,7 +33,10 @@ public static class DemoRunner
             {
                 await WaitAsync(() => vm.State == StationState.Fault, "保护停机", 60);
                 await Task.Delay(1500);
-                await CaptureTabsAsync(window, directory, "fault-", ["overview", "cells", "alarms"]);
+                await CaptureTabsAsync(window, directory, "fault-", ["overview", "cells"]);
+                window.Tabs.SelectedIndex = 3;
+                await Task.Delay(1500);
+                Capture(window, Path.Combine(directory, "fault-alarms.png"));
                 await vm.ShutdownAsync();
                 Application.Current.Shutdown(0);
                 return;
@@ -44,7 +48,14 @@ public static class DemoRunner
             await Task.Delay(TimeSpan.FromSeconds(20));
 
             await vm.History.Last10MinutesCommand.ExecuteAsync(null);
-            await CaptureTabsAsync(window, directory, "", ["overview", "cells", "alarms", "schedule", "history", "can", "settings"]);
+            await vm.CellAnalysis.AnalyzeCommand.ExecuteAsync("1");
+            if (vm.CellAnalysis.Rows.Count == 0)
+            {
+                throw new InvalidOperationException("没有单体电压记录");
+            }
+
+            await CaptureTabsAsync(window, directory, "",
+                ["overview", "cells", "cell-analysis", "alarms", "schedule", "history", "can", "settings"]);
 
             await vm.StopCommand.ExecuteAsync(null);
             await WaitAsync(() => vm.State == StationState.Stopped, "停机");

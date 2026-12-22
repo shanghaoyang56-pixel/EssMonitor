@@ -4,6 +4,7 @@ using EssMonitor.Infrastructure.Bms;
 using EssMonitor.Infrastructure.Can;
 using EssMonitor.Infrastructure.Pcs;
 using EssMonitor.Protocol.Bms;
+using EssMonitor.Protocol.Can;
 using Microsoft.Extensions.Logging;
 
 namespace EssMonitor.Infrastructure.Control;
@@ -71,17 +72,18 @@ public sealed class EssStation : IAsyncDisposable
     private string? _limitReason;
     private DateTimeOffset _lastWrite;
     private DateTimeOffset _lastSample;
+    private DateTimeOffset _lastCellSample;
     private bool _bmsSeen;
     private bool _pcsSeen;
     private bool _adoptChecked;
 
-    public EssStation(ICanBus bus, PcsClient pcs, AlarmEngine alarms, ILogger logger, TimeProvider? time = null)
+    public EssStation(ICanBus bus, PcsClient pcs, AlarmEngine alarms, ILogger logger, TimeProvider? time = null, DbcDatabase? dbc = null)
     {
         _bus = bus;
         _pcs = pcs;
         _logger = logger;
         _time = time ?? TimeProvider.System;
-        _bms = new BmsClient(bus, logger, _time);
+        _bms = new BmsClient(bus, logger, _time, dbc);
         Alarms = alarms;
         Alarms.Reset();
     }
@@ -91,6 +93,12 @@ public sealed class EssStation : IAsyncDisposable
     public PowerLimiter Limiter { get; } = new();
 
     public PowerSchedule Schedule { get; set; } = PowerSchedule.Default;
+
+    /// <summary>PCS 看门狗时限，启动时写给 PCS。</summary>
+    public TimeSpan Watchdog { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>多久记录一次全部电芯电压。</summary>
+    public TimeSpan CellSampleInterval { get; set; } = TimeSpan.FromSeconds(30);
 
     public ControlMode Mode { get; set; } = ControlMode.Manual;
 
@@ -107,6 +115,7 @@ public sealed class EssStation : IAsyncDisposable
 
     /// <summary>以下事件都在后台线程上触发。</summary>
     public event Action<EssSample>? SampleProduced;
+    public event Action<CellSample>? CellSampleProduced;
     public event Action<AlarmEvent>? AlarmRaised;
     public event Action<OperationLog>? Operation;
 
@@ -148,6 +157,7 @@ public sealed class EssStation : IAsyncDisposable
             }
 
             var ct = startCts.Token;
+            await _pcs.SetWatchdogAsync(Watchdog, ct);
             await _pcs.SetPowerAsync(0, ct);
             if (!_bms.GetSnapshot().ContactorClosed)
             {
@@ -392,6 +402,7 @@ public sealed class EssStation : IAsyncDisposable
     private void Tick()
     {
         var now = _time.GetUtcNow();
+        _pcs.Beat();
         _bms.CheckTimeout();
         var bms = _bms.IsOnline && _bms.GetSnapshot() is { IsComplete: true } snapshot ? snapshot : null;
         var pcs = _pcs.IsOnline ? _pcs.GetSnapshot() : null;
@@ -399,7 +410,8 @@ public sealed class EssStation : IAsyncDisposable
         _pcsSeen |= _pcs.IsOnline;
 
         // 首次连上之前不报离线。
-        var input = new AlarmInput(bms, pcs, _bms.IsOnline || !_bmsSeen, _pcs.IsOnline || !_pcsSeen);
+        var input = new AlarmInput(bms, pcs, _bms.IsOnline || !_bmsSeen, _pcs.IsOnline || !_pcsSeen,
+            State == StationState.Running);
         foreach (var alarm in Alarms.Evaluate(input, now))
         {
             AlarmRaised?.Invoke(alarm);
@@ -418,7 +430,14 @@ public sealed class EssStation : IAsyncDisposable
         {
             _lastSample = now;
             SampleProduced?.Invoke(new EssSample(now, bms.Voltage, bms.Current, bms.Soc, bms.PowerKw, pcs?.ActivePowerKw ?? 0,
-                bms.MaxCellMv, bms.MinCellMv, bms.MaxTemperature, bms.MinTemperature, State.ToString()));
+                bms.MaxCellMv, bms.MinCellMv, bms.MaxTemperature, bms.MinTemperature, State.ToString(),
+                pcs?.ChargedKwh ?? 0, pcs?.DischargedKwh ?? 0));
+        }
+
+        if (bms is not null && now - _lastCellSample >= CellSampleInterval && bms.CellsMv.All(c => c > 0))
+        {
+            _lastCellSample = now;
+            CellSampleProduced?.Invoke(new CellSample(now, bms.CellsMv));
         }
     }
 

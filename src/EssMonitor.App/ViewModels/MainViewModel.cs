@@ -7,8 +7,10 @@ using CommunityToolkit.Mvvm.Input;
 using EssMonitor.App.Services;
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
+using EssMonitor.Infrastructure.Can;
 using EssMonitor.Infrastructure.Control;
 using EssMonitor.Infrastructure.Storage;
+using EssMonitor.Protocol.Bms;
 using Microsoft.Extensions.Logging;
 
 namespace EssMonitor.App.ViewModels;
@@ -49,10 +51,14 @@ public sealed partial class MainViewModel : ObservableObject
     private int _tick;
 
     public MainViewModel(ILoggerFactory loggers, EssRecorder recorder, IDialogService dialogs, CellsViewModel cells,
-        CanTraceViewModel canTrace, ScheduleViewModel schedule, SettingsViewModel settings, HistoryViewModel history)
+        CanTraceViewModel canTrace, ScheduleViewModel schedule, SettingsViewModel settings, HistoryViewModel history,
+        CellAnalysisViewModel cellAnalysis)
     {
         (_loggers, _recorder, _dialogs) = (loggers, recorder, dialogs);
         (Cells, CanTrace, Schedule, Settings, History) = (cells, canTrace, schedule, settings, history);
+
+        CellAnalysis = cellAnalysis;
+        _recorder.RetentionDays = settings.RetentionDays;
 
         Schedule.Applied += s =>
         {
@@ -63,6 +69,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
         Settings.Saved += s =>
         {
+            _recorder.RetentionDays = s.RetentionDays;
             if (_station is not null)
             {
                 _station.Alarms.Thresholds = s.Thresholds;
@@ -79,6 +86,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ScheduleViewModel Schedule { get; }
     public SettingsViewModel Settings { get; }
     public HistoryViewModel History { get; }
+    public CellAnalysisViewModel CellAnalysis { get; }
 
     public ObservableCollection<AlarmRow> ActiveAlarms { get; } = [];
     public ObservableCollection<AlarmRow> AlarmLog { get; } = [];
@@ -210,12 +218,28 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>演示模式用：缩短单体电压的记录间隔。</summary>
+    public TimeSpan? CellSampleInterval { get; set; }
+
     [RelayCommand(CanExecute = nameof(CanConnect))]
     private void Connect()
     {
         var settings = Settings.Build() with { Schedule = Schedule.Current.Segments };
-        var station = settings.CreateStation(_loggers, out var bus);
+        EssStation station;
+        ICanBus bus;
+        try
+        {
+            station = settings.CreateStation(_loggers, out bus);
+            CanTrace.Dbc = settings.DbcFile.Length > 0 ? BmsProtocol.LoadExternal(settings.DbcFile) : BmsProtocol.Dbc;
+        }
+        catch (Exception ex) when (ex is FormatException or System.IO.IOException or UnauthorizedAccessException)
+        {
+            Message = $"DBC 文件不可用：{ex.Message}";
+            return;
+        }
+
         station.Mode = IsScheduleMode ? ControlMode.Schedule : ControlMode.Manual;
+        station.CellSampleInterval = CellSampleInterval ?? station.CellSampleInterval;
         station.AlarmRaised += a =>
         {
             _recorder.Post(a);
@@ -231,6 +255,7 @@ public sealed partial class MainViewModel : ObservableObject
             _recorder.Post(s);
             _sampleQueue.Enqueue(s);
         };
+        station.CellSampleProduced += _recorder.Post;
         bus.FrameReceived += f => CanTrace.OnFrame(f, "RX");
         bus.FrameSent += f => CanTrace.OnFrame(f, "TX");
 
@@ -311,7 +336,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private async Task<bool> LeaveRunningDeviceAsync()
     {
-        switch (_dialogs.AskYesNoCancel("储能柜正在运行。\n\n是：先停机再断开\n否：保持设备运行，直接断开（断开后上位机不再提供保护）"))
+        switch (_dialogs.AskYesNoCancel("储能柜正在运行。\n\n是：先停机再断开\n否：直接断开（PCS 收不到心跳，超过看门狗时限后会自行停机）"))
         {
             case null:
                 return false;

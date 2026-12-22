@@ -5,6 +5,7 @@ using EssMonitor.Infrastructure.Alarms;
 using EssMonitor.Infrastructure.Can;
 using EssMonitor.Infrastructure.Control;
 using EssMonitor.Infrastructure.Pcs;
+using EssMonitor.Protocol.Bms;
 using Microsoft.Extensions.Logging;
 
 namespace EssMonitor.Infrastructure;
@@ -20,6 +21,16 @@ public sealed record StationSettings
     public string PcsHost { get; init; } = "127.0.0.1";
     public int PcsPort { get; init; } = 5020;
     public byte PcsUnitId { get; init; } = 1;
+
+    /// <summary>外部 DBC 文件，空表示用内置的。</summary>
+    public string DbcFile { get; init; } = "";
+
+    /// <summary>PCS 多少秒收不到上位机心跳就自行停机，0 为关闭。</summary>
+    public int WatchdogSeconds { get; init; } = 10;
+
+    /// <summary>运行数据和单体电压的保留天数，0 为永久。告警和操作记录不清理。</summary>
+    public int RetentionDays { get; init; } = 180;
+
     public double MinSoc { get; init; } = 10;
     public double MaxSoc { get; init; } = 95;
     public AlarmThresholds Thresholds { get; init; } = new();
@@ -27,11 +38,13 @@ public sealed record StationSettings
 
     public EssStation CreateStation(ILoggerFactory loggers, out ICanBus bus)
     {
+        var dbc = DbcFile.Length > 0 ? BmsProtocol.LoadExternal(DbcFile) : null;
         var canLogger = loggers.CreateLogger("CAN");
         bus = UseSerialCan ? SlcanBus.OverSerial(SerialPort, BaudRate, canLogger) : SlcanBus.OverTcp(CanHost, CanPort, canLogger);
         var pcs = new PcsClient(PcsHost, PcsPort, PcsUnitId, loggers.CreateLogger("PCS"));
-        var station = new EssStation(bus, pcs, new AlarmEngine(Thresholds), loggers.CreateLogger("Station"))
+        var station = new EssStation(bus, pcs, new AlarmEngine(Thresholds), loggers.CreateLogger("Station"), dbc: dbc)
         {
+            Watchdog = TimeSpan.FromSeconds(WatchdogSeconds),
             Schedule = new PowerSchedule(Schedule),
         };
         (station.Limiter.MinSoc, station.Limiter.MaxSoc) = (MinSoc, MaxSoc);

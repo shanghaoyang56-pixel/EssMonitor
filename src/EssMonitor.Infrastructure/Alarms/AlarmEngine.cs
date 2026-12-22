@@ -1,5 +1,6 @@
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
+using EssMonitor.Protocol.Pcs;
 
 namespace EssMonitor.Infrastructure.Alarms;
 
@@ -25,8 +26,8 @@ public sealed record AlarmThresholds
     public double CurrentCritical { get; init; } = 155;
 }
 
-/// <summary>告警判定的输入。Bms / Pcs 为 null 表示当前没有可信数据，数值类规则保持原状态。</summary>
-public sealed record AlarmInput(BmsSnapshot? Bms, PcsSnapshot? Pcs, bool BmsOnline, bool PcsOnline);
+/// <summary>告警判定的输入。Bms / Pcs 为 null 表示当前没有可信数据，数值类规则保持原状态。ShouldRun 表示控制状态为运行中，PCS 理应在运行。</summary>
+public sealed record AlarmInput(BmsSnapshot? Bms, PcsSnapshot? Pcs, bool BmsOnline, bool PcsOnline, bool ShouldRun = false);
 
 /// <summary>
 /// 告警引擎：每条规则是一个边沿触发的状态机。
@@ -73,6 +74,10 @@ public sealed class AlarmEngine
                 (i, _) => i.Pcs is { } p ? p.RunState == PcsRunState.Fault : null,
                 (i, _) => i.Pcs is { } p && p.RunState != PcsRunState.Fault,
                 i => $"PCS 故障，故障码 0x{i.Pcs!.FaultCode:X2}"),
+            new Rule("PCS_STOPPED", AlarmLevel.Critical, TimeSpan.FromSeconds(1.5),
+                (i, _) => i.Pcs is { } p ? i.ShouldRun && p.RunState == PcsRunState.Stopped : null,
+                (i, _) => !i.ShouldRun || i.Pcs is { RunState: PcsRunState.Running },
+                i => i.Pcs!.FaultCode == PcsRegisterMap.WatchdogFaultCode ? "PCS 看门狗超时，已自行停机" : "PCS 意外停机"),
             new Rule(BmsOfflineCode, AlarmLevel.Critical, TimeSpan.Zero, (i, _) => !i.BmsOnline, (i, _) => i.BmsOnline, _ => "BMS 通信中断"),
             new Rule(PcsOfflineCode, AlarmLevel.Critical, TimeSpan.Zero, (i, _) => !i.PcsOnline, (i, _) => i.PcsOnline, _ => "PCS 通信中断"),
         ];

@@ -11,8 +11,9 @@ namespace EssMonitor.Simulator;
 /// <summary>
 /// 模拟"BMS + USB-CAN 适配器"：在 TCP 或串口上说 SLCAN 协议，按真实 BMS 的周期发报文，并响应 EMS_Control 命令。
 /// </summary>
-public sealed class BmsCanServer(BatteryPlant plant, Action<string> log, double corruptRate = 0)
+public sealed class BmsCanServer(BatteryPlant plant, Action<string> log, double corruptRate = 0, DbcDatabase? customDbc = null)
 {
+    private readonly DbcDatabase _dbc = customDbc ?? BmsProtocol.Dbc;
     private readonly Random _random = new(3);
     private byte _life;
 
@@ -116,7 +117,7 @@ public sealed class BmsCanServer(BatteryPlant plant, Action<string> log, double 
 
     private async Task HandleFrameAsync(CanFrame frame, Func<byte[], Task> write)
     {
-        if (BmsProtocol.Dbc.Find(frame) is not { Name: "EMS_Control" } message)
+        if (_dbc.Find(frame) is not { Name: "EMS_Control" } message)
         {
             return;
         }
@@ -134,7 +135,7 @@ public sealed class BmsCanServer(BatteryPlant plant, Action<string> log, double 
 
         if (plant.Scenario != FaultScenario.BmsSilent)
         {
-            await write(Slcan.Encode(BmsProtocol.Dbc["BMS_CommandAck"].Encode(
+            await write(Slcan.Encode(_dbc["BMS_CommandAck"].Encode(
                 ("Command", (byte)command), ("Sequence", values["Sequence"]), ("Result", outcome == BmsCommandOutcome.Accepted ? 0 : 1))));
         }
     }
@@ -166,7 +167,7 @@ public sealed class BmsCanServer(BatteryPlant plant, Action<string> log, double 
 
     private IEnumerable<CanFrame> BuildFrames(BmsSnapshot s, int tick)
     {
-        var dbc = BmsProtocol.Dbc;
+        var dbc = _dbc;
         yield return dbc["BMS_Status"].Encode(
             ("PackVoltage", s.Voltage), ("PackCurrent", s.Current), ("Soc", s.Soc), ("State", (int)s.State),
             ("ContactorClosed", s.ContactorClosed ? 1 : 0), ("Soh", s.Soh), ("LifeCounter", _life++));

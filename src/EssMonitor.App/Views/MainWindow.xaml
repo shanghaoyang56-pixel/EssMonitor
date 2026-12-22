@@ -277,6 +277,36 @@
                 </DockPanel>
             </TabItem>
 
+            <!-- 电芯一致性 -->
+            <TabItem Header="电芯分析" DataContext="{Binding CellAnalysis}">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="470" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="一致性排名" Style="{StaticResource SectionTitle}" />
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                                <Button Content="最近 1 小时" Command="{Binding AnalyzeCommand}" CommandParameter="1" />
+                                <Button Content="最近 24 小时" Command="{Binding AnalyzeCommand}" CommandParameter="24" />
+                                <Button Content="最近 7 天" Command="{Binding AnalyzeCommand}" CommandParameter="168" />
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="{Binding Summary}" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,10" />
+                            <DataGrid ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" IsReadOnly="True">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="排名" Width="50" Binding="{Binding Rank, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="电芯" Width="*" Binding="{Binding Name, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="平均偏差 mV" Width="95" Binding="{Binding Mean, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="最大偏差 mV" Width="95" Binding="{Binding Worst, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="变化 mV" Width="70" Binding="{Binding Drift, Mode=OneWay}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0,0,0,10">
+                        <views:CellHistoryChart x:Name="CellChart" />
+                    </Border>
+                </Grid>
+            </TabItem>
+
             <!-- 告警 -->
             <TabItem Header="告警与操作">
                 <Grid Margin="0,10,0,0">
@@ -402,7 +432,7 @@
                             <DataGridTextColumn Header="次数" Width="60" Binding="{Binding Count}" />
                             <DataGridTextColumn Header="周期" Width="75" Binding="{Binding Period}" />
                             <DataGridTextColumn Header="数据" Width="185" Binding="{Binding Data}" />
-                            <DataGridTextColumn Header="解析（bms.dbc）" Width="*" Binding="{Binding Decoded}" />
+                            <DataGridTextColumn Header="DBC 解析" Width="*" Binding="{Binding Decoded}" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -434,10 +464,11 @@
                                     <TextBlock Text="PCS（Modbus TCP）" Style="{StaticResource SectionTitle}" />
                                     <Grid Margin="20,0,0,14">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="70" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                        <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
                                         <TextBlock Text="主机" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding PcsHost}" Margin="0,2" />
                                         <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PcsPort}" Margin="0,2" />
                                         <TextBlock Grid.Row="2" Text="从站地址" VerticalAlignment="Center" /><TextBox Grid.Row="2" Grid.Column="1" Text="{Binding PcsUnitId}" Margin="0,2" />
+                                        <TextBlock Grid.Row="3" Text="看门狗 s" VerticalAlignment="Center" /><TextBox Grid.Row="3" Grid.Column="1" Text="{Binding WatchdogSeconds}" Margin="0,2" ToolTip="PCS 超过这么多秒收不到上位机心跳就自行停机，0 为关闭" />
                                     </Grid>
 
                                     <TextBlock Text="SOC 使用范围" Style="{StaticResource SectionTitle}" />
@@ -465,6 +496,29 @@
                                     </ItemsControl>
                                 </StackPanel>
                             </Border>
+
+                            <StackPanel Width="380">
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="DBC 文件" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="更换 BMS 时换一份 DBC 即可，不用改代码；报文和信号名称需与内置的一致。" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                                        <TextBlock Text="{Binding DbcText}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,8" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="选择文件" Command="{Binding BrowseDbcCommand}" />
+                                            <Button Content="恢复内置" Command="{Binding ResetDbcCommand}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="数据保留" Style="{StaticResource SectionTitle}" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBox Text="{Binding RetentionDays}" Width="60" />
+                                            <TextBlock Text="天（0 为永久；告警和操作记录不清理）" VerticalAlignment="Center" Margin="8,0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <Button Content="保存设置" Command="{Binding SaveCommand}" Style="{StaticResource PrimaryButton}" />

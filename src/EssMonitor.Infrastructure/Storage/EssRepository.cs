@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Dapper;
 using EssMonitor.Core.Models;
 using Microsoft.Data.Sqlite;
@@ -14,9 +15,11 @@ public sealed class EssRepository
         CREATE TABLE IF NOT EXISTS sample (
             time INTEGER NOT NULL, voltage REAL NOT NULL, current REAL NOT NULL, soc REAL NOT NULL,
             battery_kw REAL NOT NULL, grid_kw REAL NOT NULL, max_cell INTEGER NOT NULL, min_cell INTEGER NOT NULL,
-            max_temp REAL NOT NULL, min_temp REAL NOT NULL, state TEXT NOT NULL
+            max_temp REAL NOT NULL, min_temp REAL NOT NULL, state TEXT NOT NULL,
+            charged REAL NOT NULL DEFAULT 0, discharged REAL NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS ix_sample_time ON sample (time);
+        CREATE TABLE IF NOT EXISTS cell_sample (time INTEGER PRIMARY KEY, cells BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS alarm (
             time INTEGER NOT NULL, code TEXT NOT NULL, level INTEGER NOT NULL, message TEXT NOT NULL, recovered INTEGER NOT NULL
         );
@@ -40,28 +43,103 @@ public sealed class EssRepository
     {
         await using var db = await OpenAsync();
         await db.ExecuteAsync(Schema);
+
+        // 旧版本建的表没有电量列，补上；已有数据的电量记为 0，报表会跳过。
+        var columns = (await db.QueryAsync<string>("SELECT name FROM pragma_table_info('sample')")).ToHashSet();
+        foreach (var column in new[] { "charged", "discharged" }.Where(c => !columns.Contains(c)))
+        {
+            await db.ExecuteAsync($"ALTER TABLE sample ADD COLUMN {column} REAL NOT NULL DEFAULT 0");
+        }
     }
 
-    /// <summary>三类数据放在同一个事务里写入。</summary>
-    public async Task WriteAsync(IReadOnlyList<EssSample> samples, IReadOnlyList<AlarmEvent> alarms, IReadOnlyList<OperationLog> operations)
+    /// <summary>各类数据放在同一个事务里写入。</summary>
+    public async Task WriteAsync(IReadOnlyList<EssSample> samples, IReadOnlyList<AlarmEvent> alarms, IReadOnlyList<OperationLog> operations,
+        IReadOnlyList<CellSample>? cells = null)
     {
         await using var db = await OpenAsync();
         await using var tx = db.BeginTransaction();
         await db.ExecuteAsync(
             """
-            INSERT INTO sample VALUES
-            (@Time, @Voltage, @Current, @Soc, @BatteryPowerKw, @GridPowerKw, @MaxCellMv, @MinCellMv, @MaxTemperature, @MinTemperature, @State)
+            INSERT INTO sample
+            (time, voltage, current, soc, battery_kw, grid_kw, max_cell, min_cell, max_temp, min_temp, state, charged, discharged) VALUES
+            (@Time, @Voltage, @Current, @Soc, @BatteryPowerKw, @GridPowerKw, @MaxCellMv, @MinCellMv, @MaxTemperature, @MinTemperature, @State,
+             @ChargedKwh, @DischargedKwh)
             """,
             samples.Select(s => new
             {
                 Time = s.Time.ToUnixTimeMilliseconds(), s.Voltage, s.Current, s.Soc, s.BatteryPowerKw, s.GridPowerKw,
-                s.MaxCellMv, s.MinCellMv, s.MaxTemperature, s.MinTemperature, s.State,
+                s.MaxCellMv, s.MinCellMv, s.MaxTemperature, s.MinTemperature, s.State, s.ChargedKwh, s.DischargedKwh,
             }), tx);
         await db.ExecuteAsync("INSERT INTO alarm VALUES (@Time, @Code, @Level, @Message, @Recovered)",
             alarms.Select(a => new { Time = a.Time.ToUnixTimeMilliseconds(), a.Code, Level = (int)a.Level, a.Message, Recovered = a.Recovered ? 1 : 0 }), tx);
         await db.ExecuteAsync("INSERT INTO operation VALUES (@Time, @Action, @Result)",
             operations.Select(o => new { Time = o.Time.ToUnixTimeMilliseconds(), o.Action, o.Result }), tx);
+        await db.ExecuteAsync("INSERT OR REPLACE INTO cell_sample VALUES (@Time, @Cells)",
+            (cells ?? []).Select(c => new { Time = c.Time.ToUnixTimeMilliseconds(), Cells = EncodeCells(c.CellsMv) }), tx);
         await tx.CommitAsync();
+    }
+
+    /// <summary>
+    /// 查询一段时间的全部电芯电压，超过 maxPoints 时等间隔抽取。
+    /// 240 节存成一个 480 字节的 BLOB：按列存要 240 列，按行存一天就有几十万行，而使用时总是整组读取。
+    /// </summary>
+    public async Task<IReadOnlyList<CellSample>> QueryCellsAsync(DateTimeOffset from, DateTimeOffset to, int maxPoints = 2_000)
+    {
+        var range = new { From = from.ToUnixTimeMilliseconds(), To = to.ToUnixTimeMilliseconds() };
+        await using var db = await OpenAsync();
+        var bucket = Math.Max(1, (range.To - range.From + maxPoints) / maxPoints);
+        var rows = await db.QueryAsync<(long Time, byte[] Cells)>(
+            """
+            SELECT time, cells FROM cell_sample WHERE time IN
+                (SELECT MIN(time) FROM cell_sample WHERE time BETWEEN @From AND @To GROUP BY (time - @From) / @Bucket)
+            ORDER BY time
+            """, new { range.From, range.To, Bucket = bucket });
+        return rows.Select(r => new CellSample(DateTimeOffset.FromUnixTimeMilliseconds(r.Time), DecodeCells(r.Cells))).ToList();
+    }
+
+    /// <summary>删除早于 cutoff 的运行数据和单体电压，返回删除的行数。</summary>
+    public async Task<long> DeleteBeforeAsync(DateTimeOffset cutoff, CancellationToken ct = default)
+    {
+        long total = 0;
+        foreach (var table in new[] { "sample", "cell_sample" })
+        {
+            int deleted;
+            do
+            {
+                // 分小批删除，每批单独提交，不会长时间占着写锁挡住实时写入。空出来的页由 SQLite 复用，不需要 VACUUM。
+                ct.ThrowIfCancellationRequested();
+                await using var db = await OpenAsync();
+                deleted = await db.ExecuteAsync(
+                    $"DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE time < @Cutoff ORDER BY time LIMIT 5000)",
+                    new { Cutoff = cutoff.ToUnixTimeMilliseconds() });
+                total += deleted;
+            }
+            while (deleted > 0);
+        }
+
+        return total;
+    }
+
+    private static byte[] EncodeCells(IReadOnlyList<ushort> cells)
+    {
+        var bytes = new byte[cells.Count * 2];
+        for (var i = 0; i < cells.Count; i++)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(i * 2), cells[i]);
+        }
+
+        return bytes;
+    }
+
+    private static ushort[] DecodeCells(byte[] bytes)
+    {
+        var cells = new ushort[bytes.Length / 2];
+        for (var i = 0; i < cells.Length; i++)
+        {
+            cells[i] = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(i * 2));
+        }
+
+        return cells;
     }
 
     /// <summary>
@@ -81,7 +159,7 @@ public sealed class EssRepository
         return rows.Select(r => new EssSample(
             DateTimeOffset.FromUnixTimeMilliseconds((long)r.time), (double)r.voltage, (double)r.current, (double)r.soc,
             (double)r.battery_kw, (double)r.grid_kw, (int)(long)r.max_cell, (int)(long)r.min_cell,
-            (double)r.max_temp, (double)r.min_temp, (string)r.state)).ToList();
+            (double)r.max_temp, (double)r.min_temp, (string)r.state, (double)r.charged, (double)r.discharged)).ToList();
     }
 
     public async Task<IReadOnlyList<AlarmEvent>> QueryAlarmsAsync(DateTimeOffset from, DateTimeOffset to)

@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
 using EssMonitor.Infrastructure.Control;
+using EssMonitor.Protocol.Bms;
+using EssMonitor.Protocol.Pcs;
 using EssMonitor.Simulator;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -14,7 +16,9 @@ public sealed class StationIntegrationTests : IAsyncLifetime
     private readonly ConcurrentQueue<OperationLog> _operations = new();
     private readonly ConcurrentQueue<EssSample> _samples = new();
     private SimulatorHost? _simulator;
+    private readonly ConcurrentQueue<CellSample> _cellSamples = new();
     private EssStation? _station;
+    private StationSettings _settings = new();
 
     private EssStation Station => _station!;
     private BatteryPlant Plant => _simulator!.Plant;
@@ -34,8 +38,9 @@ public sealed class StationIntegrationTests : IAsyncLifetime
         }
     }
 
-    private async Task ConnectAsync(SimulatorOptions? options = null)
+    private async Task ConnectAsync(SimulatorOptions? options = null, StationSettings? settings = null)
     {
+        _settings = settings ?? new StationSettings();
         _simulator = new SimulatorHost((options ?? new SimulatorOptions()) with { CanPort = 0, ModbusPort = 0 });
         _simulator.Start();
         _station = CreateStation(_simulator.CanPort, _simulator.ModbusPort);
@@ -44,10 +49,11 @@ public sealed class StationIntegrationTests : IAsyncLifetime
 
     private EssStation CreateStation(int canPort, int modbusPort)
     {
-        var station = new StationSettings { CanPort = canPort, PcsPort = modbusPort }.CreateStation(NullLoggerFactory.Instance, out _);
+        var station = (_settings with { CanPort = canPort, PcsPort = modbusPort }).CreateStation(NullLoggerFactory.Instance, out _);
         station.AlarmRaised += _alarms.Enqueue;
         station.Operation += _operations.Enqueue;
         station.SampleProduced += _samples.Enqueue;
+        station.CellSampleProduced += _cellSamples.Enqueue;
         station.Open();
         return station;
     }
@@ -225,6 +231,93 @@ public sealed class StationIntegrationTests : IAsyncLifetime
         await Task.Delay(1000);
         Assert.Equal(55, Plant.GetPcs().PowerSetpointKw);
         Assert.Contains(_operations, o => o.Action == "接管");
+    }
+
+    [Fact]
+    public async Task PcsStopsItselfWhenHostDisappears()
+    {
+        await ConnectAsync(settings: new StationSettings { WatchdogSeconds = 2 });
+        await Station.StartAsync();
+        Station.ManualPowerKw = 70;
+        await WaitAsync(() => Plant.GetBms().Current > 80, "放电");
+        await Task.Delay(3000);
+        Assert.Equal(PcsRunState.Running, Plant.GetPcs().RunState); // 心跳正常时不会误动作
+
+        await Station.DisposeAsync(); // 相当于上位机崩溃：没有停机就消失了
+        await WaitAsync(() => Plant.GetPcs() is { RunState: PcsRunState.Stopped, FaultCode: PcsRegisterMap.WatchdogFaultCode }, "看门狗停机");
+        await WaitAsync(() => Math.Abs(Plant.GetBms().Current) < 1, "电流归零");
+
+        // 上位机恢复后不接管已停机的设备，可以重新启动。
+        _station = CreateStation(_simulator!.CanPort, _simulator.ModbusPort);
+        await WaitAsync(() => Station.GetView() is { Bms: not null, Pcs: not null }, "上线");
+        Assert.Equal(StationState.Stopped, Station.State);
+        Assert.Null(await Station.StartAsync());
+        Assert.Equal(0, Plant.GetPcs().FaultCode);
+    }
+
+    [Fact]
+    public async Task UnexpectedPcsStopIsTreatedAsFault()
+    {
+        await ConnectAsync();
+        await Station.StartAsync();
+        Plant.SetPcs(false); // 有人在 PCS 面板上按了停机
+
+        await WaitAsync(() => Station.State == StationState.Fault, "故障锁定", 25);
+        Assert.Contains(_alarms, a => a.Code == "PCS_STOPPED" && a.Message.Contains("意外停机"));
+        Assert.False(Plant.GetBms().ContactorClosed);
+        Assert.Null(await Station.ResetFaultAsync());
+    }
+
+    [Fact]
+    public async Task WorksWithExternalDbcUsingDifferentLayout()
+    {
+        // 模拟换了一家 BMS：报文 ID、字节序和系数都不同，只换 DBC 文件，不改代码。
+        var path = Path.Combine(Path.GetTempPath(), $"vendor-{Guid.NewGuid():N}.dbc");
+        var id = 0x1805_F401u | 0x8000_0000;
+        await File.WriteAllTextAsync(path, VendorDbc(id));
+        try
+        {
+            var dbc = BmsProtocol.LoadExternal(path);
+            Assert.NotEqual(BmsProtocol.Dbc["BMS_Status"].Id, dbc["BMS_Status"].Id);
+            await ConnectAsync(new SimulatorOptions { Dbc = dbc }, new StationSettings { DbcFile = path });
+
+            Assert.Equal(Plant.GetBms().Voltage, Station.GetView().Bms!.Voltage, 0);
+            Assert.InRange(Station.GetView().Bms!.Soc, 59, 61);
+            Assert.Null(await Station.StartAsync());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task CellVoltagesAreSampledPeriodically()
+    {
+        await ConnectAsync();
+        Station.CellSampleInterval = TimeSpan.FromMilliseconds(500);
+        await WaitAsync(() => _cellSamples.Count >= 3, "单体电压采样");
+        Assert.All(_cellSamples, c => Assert.Equal(PackLayout.CellCount, c.CellsMv.Count));
+    }
+
+    private static string VendorDbc(uint statusId)
+    {
+        using var stream = typeof(BmsProtocol).Assembly.GetManifestResourceStream("bms.dbc")!;
+        using var reader = new StreamReader(stream);
+        var lines = reader.ReadToEnd().Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (lines[i].Contains(" BMS_Status:"))
+            {
+                lines[i] = $"BO_ {statusId} BMS_Status: 8 BMS";
+            }
+            else if (lines[i].Contains(" PackVoltage "))
+            {
+                lines[i] = " SG_ PackVoltage : 7|16@0+ (0.05,0) [0|1000] \"V\" EMS"; // 大端，0.05 V/位
+            }
+        }
+
+        return string.Join('\n', lines);
     }
 
     [Fact]

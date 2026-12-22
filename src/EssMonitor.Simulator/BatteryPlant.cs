@@ -1,5 +1,6 @@
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
+using EssMonitor.Protocol.Pcs;
 
 namespace EssMonitor.Simulator;
 
@@ -42,6 +43,7 @@ public sealed class BatteryPlant
     private const double CellResistance = 0.00035;
     private const double AmbientTemperature = 25;
     private const double PowerRampKwPerSecond = 50;
+    private bool _watchdogTripped;
     private const double MaxCurrent = 140; // 0.5C
 
     private const int OverVoltageCell = 1 * PackLayout.CellsPerPack + 29;
@@ -162,10 +164,21 @@ public sealed class BatteryPlant
         }
     }
 
+    /// <summary>看门狗超时：停止变流，故障码保留到下次启动。接触器由 BMS 管，不在这里动。</summary>
+    public void TripWatchdog()
+    {
+        lock (_lock)
+        {
+            _pcsRunning = false;
+            _watchdogTripped = true;
+        }
+    }
+
     public void SetPcs(bool run)
     {
         lock (_lock)
         {
+            _watchdogTripped &= !run;
             _pcsRunning = run && !_pcsFault;
         }
     }
@@ -241,7 +254,7 @@ public sealed class BatteryPlant
                 IgbtTemperature = 35 + Math.Abs(_power) * 0.25 + Noise(0.3),
                 ChargedKwh = _charged,
                 DischargedKwh = _discharged,
-                FaultCode = (ushort)(_pcsFault ? 0x21 : 0),
+                FaultCode = _pcsFault ? (ushort)0x21 : _watchdogTripped ? PcsRegisterMap.WatchdogFaultCode : (ushort)0,
                 PowerSetpointKw = _setpoint,
             };
         }

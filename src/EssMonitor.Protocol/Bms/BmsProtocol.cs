@@ -34,7 +34,39 @@ public static class BmsProtocol
     public const int TemperaturesPerFrame = 8;
     public const int TemperatureFrameCount = (PackLayout.TemperatureCount + TemperaturesPerFrame - 1) / TemperaturesPerFrame;
 
+    /// <summary>内置的 DBC。</summary>
     public static DbcDatabase Dbc { get; } = LoadDbc();
+
+    /// <summary>程序用到的报文和信号。外部 DBC 可以改 ID、字节位置、字节序和系数，但这些名字必须有。</summary>
+    private static readonly (string Message, string[] Signals)[] Required =
+    [
+        ("BMS_Status", ["PackVoltage", "PackCurrent", "Soc", "Soh", "State", "ContactorClosed", "LifeCounter"]),
+        ("BMS_Limits", ["MaxChargeCurrent", "MaxDischargeCurrent"]),
+        ("BMS_Extremes", ["MaxCellVoltage", "MinCellVoltage", "MaxCellIndex", "MinCellIndex", "MaxTemperature", "MinTemperature"]),
+        ("BMS_Alarm", ["Faults", "Insulation"]),
+        ("BMS_CommandAck", ["Command", "Sequence", "Result"]),
+        ("EMS_Control", ["Command", "Sequence"]),
+    ];
+
+    /// <summary>读取外部 DBC 并检查用到的报文、信号是否齐全，有问题抛 FormatException 说明缺什么。</summary>
+    public static DbcDatabase LoadExternal(string path)
+    {
+        DbcDatabase dbc;
+        try
+        {
+            dbc = DbcDatabase.Parse(File.ReadAllText(path));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new FormatException($"DBC 里有重复的报文或信号：{ex.Message}", ex);
+        }
+
+        var names = dbc.Messages.ToDictionary(m => m.Name);
+        var missing = Required.SelectMany(r => names.TryGetValue(r.Message, out var message)
+            ? r.Signals.Where(s => !message.Signals.ContainsKey(s)).Select(s => $"{r.Message}.{s}")
+            : [r.Message]).ToList();
+        return missing.Count == 0 ? dbc : throw new FormatException($"DBC 缺少：{string.Join("、", missing)}");
+    }
 
     public static CanFrame EncodeCells(int frameIndex, ReadOnlySpan<ushort> cellsMv)
     {

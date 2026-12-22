@@ -11,7 +11,9 @@ public interface IDialogService
     /// <summary>是 / 否 / 取消，取消返回 null。</summary>
     bool? AskYesNoCancel(string message);
 
-    string? SaveCsv(string defaultFileName);
+    string? SaveFile(string filter, string defaultFileName);
+
+    string? OpenFile(string filter);
 }
 
 public sealed class DialogService : IDialogService
@@ -27,9 +29,15 @@ public sealed class DialogService : IDialogService
             _ => null,
         };
 
-    public string? SaveCsv(string defaultFileName)
+    public string? SaveFile(string filter, string defaultFileName)
     {
-        var dialog = new SaveFileDialog { Filter = "CSV 文件 (*.csv)|*.csv", FileName = defaultFileName };
+        var dialog = new SaveFileDialog { Filter = filter, FileName = defaultFileName };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    public string? OpenFile(string filter)
+    {
+        var dialog = new OpenFileDialog { Filter = filter };
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 }
