@@ -1,0 +1,98 @@
+using System.Globalization;
+
+namespace EssMonitor.Simulator;
+
+public static class SimulatorProgram
+{
+    private const string Usage = """
+        EssMonitor 模拟储能柜（BMS 走 CAN，PCS 走 Modbus TCP）
+
+        选项:
+          --can <端口>        CAN（SLCAN over TCP）端口，默认 9200
+          --serial <串口>     CAN 改走串口，如 COM4（配合 com0com 虚拟串口）
+          --modbus <端口>     PCS 的 Modbus TCP 端口，默认 5020
+          --soc <0-100>       初始 SOC，默认 60
+          --speed <倍数>      SOC 变化加速倍数，默认 1，演示可用 60
+          --corrupt <0-1>     CAN 报文损坏概率
+          --fault <场景>      cell-ov | imbalance | over-temp | insulation | bms-silent | pcs-fault
+          --fault-after <秒>  多少秒后触发故障，默认 20
+        """;
+
+    public static async Task<int> Main(string[] args)
+    {
+        SimulatorOptions options;
+        try
+        {
+            if (args.Contains("--help") || args.Contains("-h"))
+            {
+                Console.WriteLine(Usage);
+                return 0;
+            }
+
+            options = Parse(args);
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            Console.Error.WriteLine(ex.Message);
+            Console.Error.WriteLine(Usage);
+            return 1;
+        }
+
+        var stop = new TaskCompletionSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            stop.TrySetResult();
+        };
+
+        await using var host = new SimulatorHost(options, m => Console.WriteLine($"[{DateTime.Now:HH:mm:ss.fff}] {m}"));
+        host.Start();
+        var finished = await Task.WhenAny(stop.Task, host.Completion);
+        if (finished != stop.Task && await host.Completion is { IsFaulted: true } failed)
+        {
+            Console.Error.WriteLine($"异常退出：{failed.Exception!.GetBaseException().Message}");
+            return 2;
+        }
+
+        return 0;
+    }
+
+    public static SimulatorOptions Parse(string[] args)
+    {
+        var o = new SimulatorOptions();
+        for (var i = 0; i < args.Length; i += 2)
+        {
+            var name = args[i];
+            var value = i + 1 < args.Length ? args[i + 1] : throw new ArgumentException($"{name} 缺少参数值");
+            int Int() => int.Parse(value, CultureInfo.InvariantCulture);
+            double Num() => double.Parse(value, CultureInfo.InvariantCulture);
+
+            o = name switch
+            {
+                "--can" => o with { CanPort = Int() },
+                "--serial" => o with { SerialPort = value },
+                "--modbus" => o with { ModbusPort = Int() },
+                "--soc" => o with { InitialSoc = Num() },
+                "--speed" => o with { Speed = Num() },
+                "--corrupt" => o with { CorruptRate = Num() },
+                "--fault-after" => o with { FaultAfterSeconds = Num() },
+                "--fault" => o with
+                {
+                    Fault = value switch
+                    {
+                        "cell-ov" => FaultScenario.CellOverVoltage,
+                        "imbalance" => FaultScenario.Imbalance,
+                        "over-temp" => FaultScenario.OverTemperature,
+                        "insulation" => FaultScenario.Insulation,
+                        "bms-silent" => FaultScenario.BmsSilent,
+                        "pcs-fault" => FaultScenario.PcsFault,
+                        _ => throw new ArgumentException($"未知故障场景 {value}"),
+                    },
+                },
+                _ => throw new ArgumentException($"未知参数 {name}"),
+            };
+        }
+
+        return o;
+    }
+}

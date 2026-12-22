@@ -1,0 +1,479 @@
+<Window x:Class="EssMonitor.App.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:EssMonitor.App.ViewModels"
+        xmlns:views="clr-namespace:EssMonitor.App.Views"
+        mc:Ignorable="d" d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
+        Title="EssMonitor 储能监控" Width="1440" Height="900" MinWidth="1180" MinHeight="720"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI, Microsoft YaHei" FontSize="13"
+        Foreground="{StaticResource TextBrush}">
+    <Window.Resources>
+        <Style x:Key="Lamp" TargetType="Ellipse">
+            <Setter Property="Width" Value="10" />
+            <Setter Property="Height" Value="10" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="AlarmRowStyle" TargetType="DataGridRow">
+            <Setter Property="Foreground" Value="{StaticResource WarnBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsCritical}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource BadBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsRecovered}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource GoodBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="MessageStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasError}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource BadBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel Background="{StaticResource PageBrush}">
+        <!-- 顶栏 -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource HeaderBrush}" Padding="16,10">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="连接" Command="{Binding ConnectCommand}" Style="{StaticResource PrimaryButton}" />
+                    <Button Content="断开" Command="{Binding DisconnectCommand}" Margin="0" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="EssMonitor 储能监控" Foreground="White" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Text="215 kWh / 100 kW" Foreground="#9FB0C3" Margin="12,2,28,0" VerticalAlignment="Center" />
+
+                    <Ellipse>
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse" BasedOn="{StaticResource Lamp}">
+                                <Setter Property="Fill" Value="#6B7785" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding BmsOnline}" Value="True"><Setter Property="Fill" Value="#3CCB7F" /></DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="BMS (CAN)" Foreground="White" VerticalAlignment="Center" Margin="0,0,18,0" />
+                    <Ellipse>
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse" BasedOn="{StaticResource Lamp}">
+                                <Setter Property="Fill" Value="#6B7785" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PcsOnline}" Value="True"><Setter Property="Fill" Value="#3CCB7F" /></DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="PCS (Modbus)" Foreground="White" VerticalAlignment="Center" Margin="0,0,24,0" />
+
+                    <Border CornerRadius="10" Padding="12,3" VerticalAlignment="Center">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#4A5868" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsRunning}" Value="True"><Setter Property="Background" Value="{StaticResource GoodBrush}" /></DataTrigger>
+                                    <DataTrigger Binding="{Binding IsFault}" Value="True"><Setter Property="Background" Value="{StaticResource BadBrush}" /></DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding StateText}" Foreground="White" FontWeight="SemiBold" />
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 二级告警横幅 -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource BadBrush}" Padding="16,7"
+                Visibility="{Binding HasCriticalAlarm, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock Foreground="White" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
+                <Run Text="二级告警：" /><Run Text="{Binding AlarmBanner, Mode=OneWay}" />
+            </TextBlock>
+        </Border>
+
+        <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="16,5">
+            <TextBlock Text="{Binding StatusBar}" Foreground="{StaticResource MutedBrush}" FontSize="12" />
+        </Border>
+
+        <TabControl x:Name="Tabs" Margin="10,10,10,6" Background="{StaticResource PageBrush}" BorderThickness="0" Padding="0">
+            <!-- 总览 -->
+            <TabItem Header="总览">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="300" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="控制" Style="{StaticResource SectionTitle}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="启动" Command="{Binding StartCommand}" Style="{StaticResource PrimaryButton}" />
+                                        <Button Content="停机" Command="{Binding StopCommand}" Style="{StaticResource DangerButton}" />
+                                        <Button Content="故障复位" Command="{Binding ResetFaultCommand}" Margin="0" />
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                        <RadioButton Content="手动" IsChecked="{Binding IsManual}" GroupName="Mode" Margin="0,0,16,0" />
+                                        <RadioButton Content="计划（削峰填谷）" IsChecked="{Binding IsScheduleMode}" GroupName="Mode" />
+                                    </StackPanel>
+
+                                    <DockPanel Margin="0,12,0,0" IsEnabled="{Binding IsManual}">
+                                        <TextBlock Text="功率" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <Button DockPanel.Dock="Right" Content="下发" Command="{Binding ApplyPowerCommand}" Margin="8,0,0,0" />
+                                        <TextBlock DockPanel.Dock="Right" Text="kW" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                        <TextBox Text="{Binding PowerInput, UpdateSourceTrigger=PropertyChanged}">
+                                            <TextBox.InputBindings>
+                                                <KeyBinding Key="Return" Command="{Binding ApplyPowerCommand}" />
+                                            </TextBox.InputBindings>
+                                        </TextBox>
+                                    </DockPanel>
+                                    <TextBlock Text="放电为正，充电为负" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,4,0,0" />
+
+                                    <TextBlock Text="{Binding DispatchText}" TextWrapping="Wrap" Margin="0,12,0,0" />
+                                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="{StaticResource PrimaryBrush}" Margin="0,8,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="设备" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="{Binding DetailText}" TextWrapping="Wrap" LineHeight="21" />
+                                    <TextBlock Text="电网" Style="{StaticResource CardTitle}" Margin="0,10,0,2" />
+                                    <TextBlock Text="{Binding GridText}" />
+                                    <TextBlock Text="累计电量" Style="{StaticResource CardTitle}" Margin="0,10,0,2" />
+                                    <TextBlock Text="{Binding EnergyText}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="当前告警" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="无" Foreground="{StaticResource MutedBrush}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveAlarms.Count}" Value="0"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <ItemsControl ItemsSource="{Binding ActiveAlarms}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock TextWrapping="Wrap" Margin="0,0,0,5">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{StaticResource WarnBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsCritical}" Value="True"><Setter Property="Foreground" Value="{StaticResource BadBrush}" /></DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                    <Run Text="{Binding Level, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" " /><Run Text="{Binding Message, Mode=OneWay}" />
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <DockPanel Grid.Column="1">
+                        <UniformGrid DockPanel.Dock="Top" Columns="4">
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="SOC" Style="{StaticResource CardTitle}" />
+                                    <TextBlock Text="{Binding SocText}" Style="{StaticResource CardValue}" />
+                                    <ProgressBar Value="{Binding Soc, Mode=OneWay}" Height="6" Margin="0,6,0,0" Foreground="{StaticResource GoodBrush}" BorderThickness="0" Background="#E6EAF0" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource CardTitle}"><Run Text="电池功率 " /><Run Text="{Binding PowerDirection, Mode=OneWay}" Foreground="{StaticResource PrimaryBrush}" /></TextBlock>
+                                    <TextBlock Text="{Binding PowerText}" Style="{StaticResource CardValue}" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel><TextBlock Text="总压" Style="{StaticResource CardTitle}" /><TextBlock Text="{Binding VoltageText}" Style="{StaticResource CardValue}" /></StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                                <StackPanel><TextBlock Text="电流" Style="{StaticResource CardTitle}" /><TextBlock Text="{Binding CurrentText}" Style="{StaticResource CardValue}" /></StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel><TextBlock Text="单体最高 / 最低" Style="{StaticResource CardTitle}" /><TextBlock Text="{Binding CellText}" Style="{StaticResource CardValue}" /></StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel><TextBlock Text="单体压差" Style="{StaticResource CardTitle}" /><TextBlock Text="{Binding SpreadText}" Style="{StaticResource CardValue}" /></StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel><TextBlock Text="温度最高 / 最低" Style="{StaticResource CardTitle}" /><TextBlock Text="{Binding TemperatureText}" Style="{StaticResource CardValue}" /></StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                                <StackPanel><TextBlock Text="绝缘电阻" Style="{StaticResource CardTitle}" /><TextBlock Text="{Binding InsulationText}" Style="{StaticResource CardValue}" /></StackPanel>
+                            </Border>
+                        </UniformGrid>
+                        <Border Style="{StaticResource Card}" Margin="0" Padding="4">
+                            <views:TrendCharts x:Name="LiveCharts" />
+                        </Border>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- 电芯 -->
+            <TabItem Header="电芯" DataContext="{Binding Cells}">
+                <DockPanel Margin="0,10,0,0">
+                    <DockPanel DockPanel.Dock="Top" Margin="2,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <TextBlock Text="低于平均 60 mV" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                            <Rectangle Width="160" Height="10" Margin="8,0">
+                                <Rectangle.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                        <GradientStop Color="#5B9BE6" Offset="0" /><GradientStop Color="#CDEBD3" Offset="0.5" /><GradientStop Color="#F07A4B" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Rectangle.Fill>
+                            </Rectangle>
+                            <TextBlock Text="高于平均 60 mV" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Summary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding Packs}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Card}" Margin="0,0,0,6" Padding="10,6">
+                                    <DockPanel>
+                                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Margin="0,0,14,0" />
+                                            <TextBlock Text="{Binding Summary}" Foreground="{StaticResource MutedBrush}" />
+                                        </DockPanel>
+                                        <ItemsControl ItemsSource="{Binding Cells}">
+                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="16" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="{Binding Background}" CornerRadius="3" Margin="1.5" ToolTip="{Binding ToolTip}">
+                                                        <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12">
+                                                            <Run Text="{Binding Number, Mode=OneWay}" Foreground="#5B6B63" FontSize="10" /><Run Text="  " /><Run Text="{Binding Voltage, Mode=OneWay}" />
+                                                        </TextBlock>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </DockPanel>
+            </TabItem>
+
+            <!-- 告警 -->
+            <TabItem Header="告警与操作">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="3*" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="告警记录（本次连接）" Style="{StaticResource SectionTitle}" />
+                            <DataGrid ItemsSource="{Binding AlarmLog}" IsReadOnly="True" RowStyle="{StaticResource AlarmRowStyle}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="时间" Width="120" Binding="{Binding Time, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="类型" Width="55" Binding="{Binding Kind, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="级别" Width="55" Binding="{Binding Level, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="代码" Width="130" Binding="{Binding Code, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="内容" Width="*" Binding="{Binding Message, Mode=OneWay}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0,0,0,10">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="操作记录" Style="{StaticResource SectionTitle}" />
+                            <DataGrid ItemsSource="{Binding OperationLog}" IsReadOnly="True">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="时间" Width="120" Binding="{Binding Time, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="操作" Width="90" Binding="{Binding Action, Mode=OneWay}" />
+                                    <DataGridTextColumn Header="结果" Width="*" Binding="{Binding Result, Mode=OneWay}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- 计划 -->
+            <TabItem Header="削峰填谷计划" DataContext="{Binding Schedule}">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="420" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="时段" Style="{StaticResource SectionTitle}" />
+                            <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="应用并保存" Command="{Binding ApplyCommand}" Style="{StaticResource PrimaryButton}" />
+                                    <Button Content="添加时段" Command="{Binding AddCommand}" />
+                                    <Button Content="恢复示例" Command="{Binding RestoreDefaultCommand}" Margin="0" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Message}" Style="{StaticResource MessageStyle}" Margin="0,10,0,0" />
+                            </StackPanel>
+                            <DataGrid ItemsSource="{Binding Rows}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="开始" Width="*" Binding="{Binding Start, UpdateSourceTrigger=PropertyChanged}" />
+                                    <DataGridTextColumn Header="结束" Width="*" Binding="{Binding End, UpdateSourceTrigger=PropertyChanged}" />
+                                    <DataGridTextColumn Header="功率 (kW)" Width="*" Binding="{Binding Power, UpdateSourceTrigger=PropertyChanged}" />
+                                    <DataGridTemplateColumn Width="70">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Button Content="删除" Padding="8,1" Margin="4,1" FontSize="12"
+                                                        Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}" CommandParameter="{Binding}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0,0,0,10">
+                        <views:ScheduleChart x:Name="PlanChart" />
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- 历史 -->
+            <TabItem Header="历史" DataContext="{Binding History}">
+                <Grid Margin="0,10,0,0">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="210" /></Grid.RowDefinitions>
+                    <StackPanel Margin="2,0,0,8">
+                        <WrapPanel>
+                            <TextBlock Text="从" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Text="{Binding From, UpdateSourceTrigger=PropertyChanged}" Width="150" Margin="0,0,10,0" />
+                            <TextBlock Text="到" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Text="{Binding To, UpdateSourceTrigger=PropertyChanged}" Width="150" Margin="0,0,10,0" />
+                            <Button Content="查询" Command="{Binding QueryCommand}" Style="{StaticResource PrimaryButton}" />
+                            <Button Content="最近 10 分钟" Command="{Binding Last10MinutesCommand}" />
+                            <Button Content="最近 24 小时" Command="{Binding Last24HoursCommand}" />
+                            <Button Content="导出 CSV" Command="{Binding ExportCommand}" />
+                        </WrapPanel>
+                        <TextBlock Text="{Binding Summary}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,10" Padding="4"><views:TrendCharts x:Name="HistoryCharts" /></Border>
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="3*" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
+                        <DataGrid ItemsSource="{Binding Alarms}" IsReadOnly="True" RowStyle="{StaticResource AlarmRowStyle}" Margin="0,0,10,0">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="告警时间" Width="120" Binding="{Binding Time, Mode=OneWay}" />
+                                <DataGridTextColumn Header="类型" Width="55" Binding="{Binding Kind, Mode=OneWay}" />
+                                <DataGridTextColumn Header="级别" Width="55" Binding="{Binding Level, Mode=OneWay}" />
+                                <DataGridTextColumn Header="内容" Width="*" Binding="{Binding Message, Mode=OneWay}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <DataGrid Grid.Column="1" ItemsSource="{Binding Operations}" IsReadOnly="True">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="操作时间" Width="120" Binding="{Binding Time, Mode=OneWay}" />
+                                <DataGridTextColumn Header="操作" Width="90" Binding="{Binding Action, Mode=OneWay}" />
+                                <DataGridTextColumn Header="结果" Width="*" Binding="{Binding Result, Mode=OneWay}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- CAN 报文 -->
+            <TabItem Header="CAN 报文" DataContext="{Binding CanTrace}">
+                <DockPanel Margin="0,10,0,0">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="2,0,0,8">
+                        <CheckBox Content="隐藏电芯和温度分帧" IsChecked="{Binding HideCellFrames}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                        <Button Content="清空" Command="{Binding ClearCommand}" />
+                    </StackPanel>
+                    <DataGrid ItemsSource="{Binding Items}" IsReadOnly="True" FontFamily="Consolas, Microsoft YaHei" EnableRowVirtualization="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="ID" Width="85" Binding="{Binding IdText, Mode=OneWay}" />
+                            <DataGridTextColumn Header="方向" Width="45" Binding="{Binding Direction}" />
+                            <DataGridTextColumn Header="报文" Width="140" Binding="{Binding Name, Mode=OneWay}" />
+                            <DataGridTextColumn Header="次数" Width="60" Binding="{Binding Count}" />
+                            <DataGridTextColumn Header="周期" Width="75" Binding="{Binding Period}" />
+                            <DataGridTextColumn Header="数据" Width="185" Binding="{Binding Data}" />
+                            <DataGridTextColumn Header="解析（bms.dbc）" Width="*" Binding="{Binding Decoded}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- 设置 -->
+            <TabItem Header="设置" DataContext="{Binding Settings}">
+                <ScrollViewer Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource Card}" Width="360" VerticalAlignment="Top">
+                                <StackPanel>
+                                    <TextBlock Text="BMS（CAN，SLCAN 协议）" Style="{StaticResource SectionTitle}" />
+                                    <RadioButton Content="TCP（网关或模拟器）" IsChecked="{Binding UseTcpCan}" GroupName="Can" />
+                                    <Grid Margin="20,6,0,10" IsEnabled="{Binding UseTcpCan}">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="70" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                        <TextBlock Text="主机" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding CanHost}" Margin="0,2" />
+                                        <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding CanPort}" Margin="0,2" />
+                                    </Grid>
+                                    <RadioButton Content="串口（USB-CAN 适配器）" IsChecked="{Binding UseSerialCan}" GroupName="Can" />
+                                    <Grid Margin="20,6,0,14" IsEnabled="{Binding UseSerialCan}">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="70" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                        <TextBlock Text="串口" VerticalAlignment="Center" /><ComboBox Grid.Column="1" IsEditable="True" ItemsSource="{Binding SerialPorts}" Text="{Binding SerialPort}" Margin="0,2" />
+                                        <TextBlock Grid.Row="1" Text="波特率" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding BaudRate}" Margin="0,2" />
+                                    </Grid>
+
+                                    <TextBlock Text="PCS（Modbus TCP）" Style="{StaticResource SectionTitle}" />
+                                    <Grid Margin="20,0,0,14">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="70" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                        <TextBlock Text="主机" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding PcsHost}" Margin="0,2" />
+                                        <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PcsPort}" Margin="0,2" />
+                                        <TextBlock Grid.Row="2" Text="从站地址" VerticalAlignment="Center" /><TextBox Grid.Row="2" Grid.Column="1" Text="{Binding PcsUnitId}" Margin="0,2" />
+                                    </Grid>
+
+                                    <TextBlock Text="SOC 使用范围" Style="{StaticResource SectionTitle}" />
+                                    <StackPanel Orientation="Horizontal" Margin="20,0,0,0">
+                                        <TextBox Text="{Binding MinSoc}" Width="60" /><TextBlock Text="% 到" VerticalAlignment="Center" Margin="6,0" />
+                                        <TextBox Text="{Binding MaxSoc}" Width="60" /><TextBlock Text="%" VerticalAlignment="Center" Margin="6,0" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Width="380" VerticalAlignment="Top">
+                                <StackPanel>
+                                    <TextBlock Text="告警阈值" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="一级只提示，二级会保护停机" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8" />
+                                    <ItemsControl ItemsSource="{Binding Thresholds}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,2">
+                                                    <TextBlock Text="{Binding Name}" Width="140" VerticalAlignment="Center" />
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Unit}" Width="32" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                                    <TextBox Text="{Binding Value}" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="保存设置" Command="{Binding SaveCommand}" Style="{StaticResource PrimaryButton}" />
+                            <TextBlock Text="{Binding Message}" Style="{StaticResource MessageStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Margin="0,12,0,0" Foreground="{StaticResource MutedBrush}" FontSize="12"><Run Text="数据库：" /><Run Text="{Binding DatabasePath, Mode=OneWay}" /></TextBlock>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

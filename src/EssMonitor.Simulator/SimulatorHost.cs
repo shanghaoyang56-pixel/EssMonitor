@@ -1,0 +1,152 @@
+using System.Net;
+using System.Net.Sockets;
+using EssMonitor.Protocol.Pcs;
+using NModbus;
+
+namespace EssMonitor.Simulator;
+
+public sealed record SimulatorOptions
+{
+    /// <summary>CAN（SLCAN over TCP）监听端口；0 表示自动分配。</summary>
+    public int CanPort { get; init; } = 9200;
+
+    /// <summary>填写后 CAN 改走串口，不再监听 TCP。</summary>
+    public string? SerialPort { get; init; }
+
+    public int BaudRate { get; init; } = 115200;
+
+    public int ModbusPort { get; init; } = 5020;
+
+    public double InitialSoc { get; init; } = 60;
+
+    /// <summary>SOC 和电量累计的加速倍数。</summary>
+    public double Speed { get; init; } = 1;
+
+    public double CorruptRate { get; init; }
+
+    public FaultScenario Fault { get; init; }
+
+    /// <summary>启动多少秒后触发故障。</summary>
+    public double FaultAfterSeconds { get; init; } = 20;
+}
+
+/// <summary>把物理模型、BMS（CAN）和 PCS（Modbus TCP）组装起来。命令行程序和集成测试共用。</summary>
+public sealed class SimulatorHost : IAsyncDisposable
+{
+    private readonly SimulatorOptions _options;
+    private readonly Action<string> _log;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly TcpListener? _canListener;
+    private readonly TcpListener _modbusListener;
+    private readonly List<Task> _tasks = [];
+
+    public SimulatorHost(SimulatorOptions options, Action<string>? log = null)
+    {
+        _options = options;
+        _log = log ?? (_ => { });
+        Plant = new BatteryPlant(options.InitialSoc);
+        _canListener = options.SerialPort is null ? new TcpListener(IPAddress.Any, options.CanPort) : null;
+        _modbusListener = new TcpListener(IPAddress.Any, options.ModbusPort);
+    }
+
+    public BatteryPlant Plant { get; }
+
+    public int CanPort => ((IPEndPoint)_canListener!.LocalEndpoint).Port;
+
+    public int ModbusPort => ((IPEndPoint)_modbusListener.LocalEndpoint).Port;
+
+    public Task<Task> Completion => Task.WhenAny(_tasks);
+
+    public void Start()
+    {
+        var can = new BmsCanServer(Plant, _log, _options.CorruptRate);
+        if (_canListener is not null)
+        {
+            _canListener.Start();
+            _tasks.Add(can.RunTcpAsync(_canListener, _cts.Token));
+            _log($"BMS：SLCAN over TCP，端口 {CanPort}");
+        }
+        else
+        {
+            _tasks.Add(can.RunSerialAsync(_options.SerialPort!, _options.BaudRate, _cts.Token));
+        }
+
+        _modbusListener.Start();
+        _log($"PCS：Modbus TCP，端口 {ModbusPort}，从站地址 {PcsRegisterMap.UnitId}");
+        _tasks.Add(PlantLoopAsync(_cts.Token));
+        _tasks.Add(ModbusLoopAsync(_cts.Token));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _cts.CancelAsync();
+        _canListener?.Stop();
+        _modbusListener.Stop();
+        try
+        {
+            await Task.WhenAll(_tasks);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException or IOException)
+        {
+            // 停止时的正常中断
+        }
+
+        _cts.Dispose();
+    }
+
+    private async Task PlantLoopAsync(CancellationToken ct)
+    {
+        const double step = 0.05;
+        var elapsed = 0.0;
+        var faultPending = _options.Fault != FaultScenario.None;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(step));
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            Plant.Step(step, _options.Speed);
+            elapsed += step;
+            if (faultPending && elapsed >= _options.FaultAfterSeconds)
+            {
+                faultPending = false;
+                _log($"注入故障：{_options.Fault}");
+                Plant.Inject(_options.Fault);
+            }
+        }
+    }
+
+    /// <summary>Modbus 从站：100 ms 刷新测量区，并执行控制区里的指令。</summary>
+    private async Task ModbusLoopAsync(CancellationToken ct)
+    {
+        var factory = new ModbusFactory();
+        using var network = factory.CreateSlaveNetwork(_modbusListener);
+        var slave = factory.CreateSlave(PcsRegisterMap.UnitId);
+        network.AddSlave(slave);
+        var registers = slave.DataStore.HoldingRegisters;
+
+        // 不把 ct 传给 ListenAsync：它的取消回调会去访问监听器，和 network.Dispose 同时发生时抛 ObjectDisposedException。
+        // 退出时由 network.Dispose 和 DisposeAsync 里的 Stop 结束监听；停止监听时会抛异常，忽略。
+        _ = network.ListenAsync().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+
+        ushort lastRun = 0;
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            var control = registers.ReadPoints(PcsRegisterMap.ControlStart, PcsRegisterMap.ControlLength);
+            if (control[2] == 1)
+            {
+                Plant.ResetPcsFault();
+                registers.WritePoints(PcsRegisterMap.FaultReset, [0]);
+                _log("PCS 故障复位");
+            }
+
+            if (control[0] != lastRun)
+            {
+                lastRun = control[0];
+                Plant.SetPcs(lastRun == 1);
+                _log(lastRun == 1 ? "PCS 启动" : "PCS 停机");
+            }
+
+            Plant.SetPower(PcsRegisterMap.DecodeSetpoint(control[1]));
+            registers.WritePoints(PcsRegisterMap.MeasurementStart, PcsRegisterMap.EncodeMeasurements(Plant.GetPcs()));
+        }
+    }
+}

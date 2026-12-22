@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build
+        run: dotnet build -c Release
+
+      - name: Test
+        run: dotnet test --no-build -c Release --verbosity normal
+
+      # 真正打开界面跑一遍：连接模拟器 → 启动 → 放电 → 充电 → 停机；第二遍注入单体过压，验证保护停机。
+      - name: UI smoke test
+        shell: pwsh
+        run: |
+          function Run-Demo([string[]]$SimArgs, [string[]]$AppArgs) {
+            $sim = Start-Process dotnet -PassThru -NoNewWindow -ArgumentList (@("src/EssMonitor.Simulator/bin/Release/net8.0/EssMonitor.Simulator.dll") + $SimArgs)
+            Start-Sleep 2
+            $exe = (Get-ChildItem src/EssMonitor.App/bin/Release -Recurse -Filter EssMonitor.App.exe)[0].FullName
+            $app = Start-Process $exe -PassThru -ArgumentList (@("--demo", "$PWD/screenshots") + $AppArgs)
+            $null = $app.Handle  # 不先取句柄，进程退出后读不到 ExitCode
+            $finished = $app.WaitForExit(150000)
+            if (-not $finished) { $app.Kill() }
+            Stop-Process -Id $sim.Id -ErrorAction SilentlyContinue
+            if (-not $finished) { throw "界面演示超时" }
+            if ($app.ExitCode -ne 0) { throw "界面演示失败，退出码 $($app.ExitCode)" }
+          }
+          New-Item -ItemType Directory -Force screenshots | Out-Null
+          Run-Demo @("--speed", "60") @()
+          Run-Demo @("--speed", "30", "--fault", "cell-ov", "--fault-after", "28") @("--expect-fault")
+          Get-ChildItem screenshots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: |
+            screenshots
+            ~/AppData/Local/EssMonitor/logs
+          if-no-files-found: warn

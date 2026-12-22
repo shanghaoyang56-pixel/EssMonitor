@@ -1,0 +1,470 @@
+using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using EssMonitor.App.Services;
+using EssMonitor.Core;
+using EssMonitor.Core.Models;
+using EssMonitor.Infrastructure.Control;
+using EssMonitor.Infrastructure.Storage;
+using Microsoft.Extensions.Logging;
+
+namespace EssMonitor.App.ViewModels;
+
+public sealed record AlarmRow(AlarmEvent Alarm)
+{
+    public string Time => Alarm.Time.LocalDateTime.ToString("MM-dd HH:mm:ss");
+    public string Kind => Alarm.Recovered ? "恢复" : "告警";
+    public string Level => Alarm.Level == AlarmLevel.Critical ? "二级" : "一级";
+    public string Code => Alarm.Code;
+    public string Message => Alarm.Message;
+    public bool IsCritical => !Alarm.Recovered && Alarm.Level == AlarmLevel.Critical;
+    public bool IsRecovered => Alarm.Recovered;
+}
+
+public sealed record OperationRow(OperationLog Log)
+{
+    public string Time => Log.Time.LocalDateTime.ToString("MM-dd HH:mm:ss");
+    public string Action => Log.Action;
+    public string Result => Log.Result;
+}
+
+/// <summary>
+/// 主界面。控制核心在后台线程运行，事件只入队；UI 线程每 200 ms 取一次状态刷新界面。
+/// </summary>
+public sealed partial class MainViewModel : ObservableObject
+{
+    private const int MaxLogRows = 500;
+
+    private readonly ILoggerFactory _loggers;
+    private readonly EssRecorder _recorder;
+    private readonly IDialogService _dialogs;
+    private readonly DispatcherTimer _timer;
+    private readonly ConcurrentQueue<AlarmEvent> _alarmQueue = new();
+    private readonly ConcurrentQueue<OperationLog> _operationQueue = new();
+    private readonly ConcurrentQueue<EssSample> _sampleQueue = new();
+    private EssStation? _station;
+    private int _tick;
+
+    public MainViewModel(ILoggerFactory loggers, EssRecorder recorder, IDialogService dialogs, CellsViewModel cells,
+        CanTraceViewModel canTrace, ScheduleViewModel schedule, SettingsViewModel settings, HistoryViewModel history)
+    {
+        (_loggers, _recorder, _dialogs) = (loggers, recorder, dialogs);
+        (Cells, CanTrace, Schedule, Settings, History) = (cells, canTrace, schedule, settings, history);
+
+        Schedule.Applied += s =>
+        {
+            if (_station is not null)
+            {
+                _station.Schedule = s;
+            }
+        };
+        Settings.Saved += s =>
+        {
+            if (_station is not null)
+            {
+                _station.Alarms.Thresholds = s.Thresholds;
+                (_station.Limiter.MinSoc, _station.Limiter.MaxSoc) = (s.MinSoc, s.MaxSoc);
+            }
+        };
+
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _timer.Tick += (_, _) => Refresh();
+    }
+
+    public CellsViewModel Cells { get; }
+    public CanTraceViewModel CanTrace { get; }
+    public ScheduleViewModel Schedule { get; }
+    public SettingsViewModel Settings { get; }
+    public HistoryViewModel History { get; }
+
+    public ObservableCollection<AlarmRow> ActiveAlarms { get; } = [];
+    public ObservableCollection<AlarmRow> AlarmLog { get; } = [];
+    public ObservableCollection<OperationRow> OperationLog { get; } = [];
+
+    /// <summary>每秒一个运行数据点，由 View 画到实时曲线上。</summary>
+    public event Action<IReadOnlyList<EssSample>>? SamplesArrived;
+
+    public event Action? ChartsResetRequested;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ConnectCommand), nameof(DisconnectCommand))]
+    private bool _isConnected;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand), nameof(ResetFaultCommand))]
+    [NotifyPropertyChangedFor(nameof(StateText), nameof(IsFault), nameof(IsRunning))]
+    private StationState _state;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand))]
+    private bool _isReady;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand), nameof(ResetFaultCommand))]
+    private bool _isBusy;
+
+    [ObservableProperty]
+    private bool _bmsOnline;
+
+    [ObservableProperty]
+    private bool _pcsOnline;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsManual))]
+    private bool _isScheduleMode;
+
+    public bool IsManual
+    {
+        get => !IsScheduleMode;
+        set => IsScheduleMode = !value;
+    }
+
+    [ObservableProperty]
+    private string _powerInput = "0";
+
+    [ObservableProperty]
+    private string _message = "点击右上角“连接”开始";
+
+    [ObservableProperty]
+    private string _dispatchText = "—";
+
+    [ObservableProperty]
+    private string _alarmBanner = "";
+
+    [ObservableProperty]
+    private bool _hasCriticalAlarm;
+
+    [ObservableProperty]
+    private double _soc;
+
+    [ObservableProperty]
+    private string _socText = "—";
+
+    [ObservableProperty]
+    private string _powerText = "—";
+
+    [ObservableProperty]
+    private string _powerDirection = "";
+
+    [ObservableProperty]
+    private string _voltageText = "—";
+
+    [ObservableProperty]
+    private string _currentText = "—";
+
+    [ObservableProperty]
+    private string _cellText = "—";
+
+    [ObservableProperty]
+    private string _spreadText = "—";
+
+    [ObservableProperty]
+    private string _temperatureText = "—";
+
+    [ObservableProperty]
+    private string _insulationText = "—";
+
+    [ObservableProperty]
+    private string _gridText = "—";
+
+    [ObservableProperty]
+    private string _energyText = "—";
+
+    [ObservableProperty]
+    private string _detailText = "—";
+
+    [ObservableProperty]
+    private string _statusBar = "未连接";
+
+    public string StateText => !IsConnected ? "未连接" : State switch
+    {
+        StationState.Stopped => "已停机",
+        StationState.Starting => "启动中",
+        StationState.Running => "运行中",
+        StationState.Stopping => "停机中",
+        _ => "故障锁定",
+    };
+
+    public bool IsFault => State == StationState.Fault;
+    public bool IsRunning => State == StationState.Running;
+
+    partial void OnStateChanged(StationState value)
+    {
+        if (value == StationState.Fault)
+        {
+            Message = "已停机并锁定。排除故障后点“故障复位”";
+        }
+    }
+
+    partial void OnIsConnectedChanged(bool value) => OnPropertyChanged(nameof(StateText));
+
+    partial void OnIsScheduleModeChanged(bool value)
+    {
+        if (_station is not null)
+        {
+            _station.Mode = value ? ControlMode.Schedule : ControlMode.Manual;
+            Message = value ? "已切换到计划模式" : "已切换到手动模式";
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanConnect))]
+    private void Connect()
+    {
+        var settings = Settings.Build() with { Schedule = Schedule.Current.Segments };
+        var station = settings.CreateStation(_loggers, out var bus);
+        station.Mode = IsScheduleMode ? ControlMode.Schedule : ControlMode.Manual;
+        station.AlarmRaised += a =>
+        {
+            _recorder.Post(a);
+            _alarmQueue.Enqueue(a);
+        };
+        station.Operation += o =>
+        {
+            _recorder.Post(o);
+            _operationQueue.Enqueue(o);
+        };
+        station.SampleProduced += s =>
+        {
+            _recorder.Post(s);
+            _sampleQueue.Enqueue(s);
+        };
+        bus.FrameReceived += f => CanTrace.OnFrame(f, "RX");
+        bus.FrameSent += f => CanTrace.OnFrame(f, "TX");
+
+        _station = station;
+        ChartsResetRequested?.Invoke();
+        station.Open();
+        IsConnected = true;
+        Message = "正在连接设备…";
+        _timer.Start();
+    }
+
+    private bool CanConnect() => !IsConnected;
+
+    [RelayCommand(CanExecute = nameof(IsConnected))]
+    private async Task DisconnectAsync()
+    {
+        if (State is not (StationState.Stopped or StationState.Fault) && !await LeaveRunningDeviceAsync())
+        {
+            return;
+        }
+
+        await CloseStationAsync();
+        Message = "已断开";
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStart))]
+    private Task StartAsync() => RunAsync("启动", s => s.StartAsync());
+
+    private bool CanStart() => IsReady && !IsBusy && State == StationState.Stopped;
+
+    [RelayCommand(CanExecute = nameof(CanStop))]
+    private Task StopAsync() => RunAsync("停机", s => s.StopAsync());
+
+    private bool CanStop() => !IsBusy && State == StationState.Running;
+
+    [RelayCommand(CanExecute = nameof(CanReset))]
+    private Task ResetFaultAsync() => RunAsync("故障复位", s => s.ResetFaultAsync());
+
+    private bool CanReset() => !IsBusy && State == StationState.Fault;
+
+    [RelayCommand]
+    private void ApplyPower()
+    {
+        if (!double.TryParse(PowerInput, NumberStyles.Float, CultureInfo.InvariantCulture, out var kw) ||
+            Math.Abs(kw) > PackLayout.RatedPowerKw)
+        {
+            Message = $"功率应为 -{PackLayout.RatedPowerKw} 到 {PackLayout.RatedPowerKw} 之间的数字";
+            return;
+        }
+
+        if (_station is null)
+        {
+            Message = "请先连接设备";
+            return;
+        }
+
+        _station.ManualPowerKw = kw;
+        Message = $"功率设定：{Describe(kw)}{(IsRunning ? "" : "（启动后生效）")}";
+    }
+
+    /// <summary>关闭窗口时调用；返回 false 表示用户取消。</summary>
+    public async Task<bool> TryCloseAsync()
+    {
+        if (IsConnected && State is not (StationState.Stopped or StationState.Fault) && !await LeaveRunningDeviceAsync())
+        {
+            return false;
+        }
+
+        await ShutdownAsync();
+        return true;
+    }
+
+    public async Task ShutdownAsync()
+    {
+        await CloseStationAsync();
+        await _recorder.DisposeAsync();
+    }
+
+    private async Task<bool> LeaveRunningDeviceAsync()
+    {
+        switch (_dialogs.AskYesNoCancel("储能柜正在运行。\n\n是：先停机再断开\n否：保持设备运行，直接断开（断开后上位机不再提供保护）"))
+        {
+            case null:
+                return false;
+            case true:
+                await RunAsync("停机", s => s.StopAsync());
+                return State is StationState.Stopped or StationState.Fault;
+            default:
+                return true;
+        }
+    }
+
+    private async Task CloseStationAsync()
+    {
+        _timer.Stop();
+        if (_station is { } station)
+        {
+            _station = null;
+            await station.DisposeAsync();
+        }
+
+        (IsConnected, IsReady, BmsOnline, PcsOnline) = (false, false, false, false);
+        (State, HasCriticalAlarm, StatusBar) = (StationState.Stopped, false, "未连接");
+        ActiveAlarms.Clear();
+    }
+
+    private async Task RunAsync(string action, Func<EssStation, Task<string?>> operation)
+    {
+        if (_station is not { } station)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        Message = $"{action}中…";
+        try
+        {
+            var error = await operation(station);
+            Message = error is null ? $"{action}成功" : $"{action}失败：{error}";
+        }
+        catch (OperationCanceledException)
+        {
+            Message = $"{action}已取消";
+        }
+        finally
+        {
+            State = _station?.State ?? StationState.Stopped;
+            IsBusy = false;
+        }
+    }
+
+    private void Refresh()
+    {
+        if (_station is not { } station)
+        {
+            return;
+        }
+
+        var view = station.GetView();
+        (State, BmsOnline, PcsOnline) = (view.State, view.BmsOnline, view.PcsOnline);
+        IsReady = view is { Bms: not null, Pcs: not null };
+        if (IsReady && Message == "正在连接设备…")
+        {
+            Message = "设备已就绪";
+        }
+
+        DispatchText = $"期望 {Describe(view.RequestedKw)}，实际下发 {Describe(view.DispatchedKw)}" +
+                       (view.LimitReason is { } reason ? $"\n已限制：{reason}" : "");
+        UpdateMeasurements(view);
+        DrainQueues(view);
+
+        if (_tick++ % 3 == 0)
+        {
+            CanTrace.Refresh();
+            if (view.Bms is not null)
+            {
+                Cells.Update(view.Bms);
+            }
+        }
+
+        var can = view.Can;
+        StatusBar = $"CAN 收 {can.Received} 帧状态报文，丢 {can.Lost}，格式错误 {can.ParseErrors}，接收率 {can.ReceiveRate:P2}" +
+                    (_recorder.LastError is { } e ? $"    写库失败：{e}" : "");
+    }
+
+    private void UpdateMeasurements(StationView view)
+    {
+        if (view.Bms is { } b)
+        {
+            (Soc, SocText) = (b.Soc, $"{b.Soc:0.0} %");
+            PowerText = $"{Math.Abs(b.PowerKw):0.0} kW";
+            PowerDirection = b.Current > 1 ? "放电" : b.Current < -1 ? "充电" : "待机";
+            VoltageText = $"{b.Voltage:0.0} V";
+            CurrentText = $"{b.Current:0.0} A";
+            CellText = $"{b.MaxCellMv} / {b.MinCellMv} mV";
+            SpreadText = $"{b.CellSpreadMv} mV";
+            TemperatureText = $"{b.MaxTemperature:0} / {b.MinTemperature:0} °C";
+            InsulationText = $"{b.InsulationKohm:0} kΩ";
+            DetailText = $"接触器 {(b.ContactorClosed ? "闭合" : "断开")}    SOH {b.Soh:0.0} %\n" +
+                         $"允许充电 {b.MaxChargeCurrent:0} A    允许放电 {b.MaxDischargeCurrent:0} A";
+        }
+
+        if (view.Pcs is { } p)
+        {
+            GridText = $"{p.GridVoltage:0.0} V    {p.GridFrequency:0.00} Hz";
+            EnergyText = $"充 {p.ChargedKwh:0.0} / 放 {p.DischargedKwh:0.0} kWh";
+        }
+    }
+
+    private void DrainQueues(StationView view)
+    {
+        while (_alarmQueue.TryDequeue(out var alarm))
+        {
+            Insert(AlarmLog, new AlarmRow(alarm));
+        }
+
+        while (_operationQueue.TryDequeue(out var operation))
+        {
+            Insert(OperationLog, new OperationRow(operation));
+        }
+
+        var samples = new List<EssSample>();
+        while (_sampleQueue.TryDequeue(out var sample))
+        {
+            samples.Add(sample);
+        }
+
+        if (samples.Count > 0)
+        {
+            SamplesArrived?.Invoke(samples);
+        }
+
+        if (!view.ActiveAlarms.SequenceEqual(ActiveAlarms.Select(a => a.Alarm)))
+        {
+            ActiveAlarms.Clear();
+            foreach (var alarm in view.ActiveAlarms.OrderByDescending(a => a.Level))
+            {
+                ActiveAlarms.Add(new AlarmRow(alarm));
+            }
+        }
+
+        var critical = view.ActiveAlarms.Where(a => a.Level == AlarmLevel.Critical).ToList();
+        HasCriticalAlarm = critical.Count > 0;
+        AlarmBanner = string.Join("；", critical.Select(a => a.Message));
+    }
+
+    private static void Insert<T>(ObservableCollection<T> list, T item)
+    {
+        list.Insert(0, item);
+        if (list.Count > MaxLogRows)
+        {
+            list.RemoveAt(list.Count - 1);
+        }
+    }
+
+    private static string Describe(double kw) => kw > 0 ? $"放电 {kw:0.0} kW" : kw < 0 ? $"充电 {-kw:0.0} kW" : "0 kW";
+}

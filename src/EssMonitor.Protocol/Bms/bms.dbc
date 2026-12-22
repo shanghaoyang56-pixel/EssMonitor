@@ -1,0 +1,41 @@
+VERSION "1.0"
+
+BS_:
+
+BU_: BMS EMS
+
+BO_ 2550202369 BMS_Status: 8 BMS
+ SG_ PackVoltage : 0|16@1+ (0.1,0) [0|1000] "V" EMS
+ SG_ PackCurrent : 16|16@1- (0.1,0) [-500|500] "A" EMS
+ SG_ Soc : 32|10@1+ (0.1,0) [0|100] "%" EMS
+ SG_ State : 42|3@1+ (1,0) [0|7] "" EMS
+ SG_ ContactorClosed : 45|1@1+ (1,0) [0|1] "" EMS
+ SG_ Soh : 48|8@1+ (0.5,0) [0|100] "%" EMS
+ SG_ LifeCounter : 56|8@1+ (1,0) [0|255] "" EMS
+
+BO_ 2550202370 BMS_Limits: 8 BMS
+ SG_ MaxChargeCurrent : 0|16@1+ (0.1,0) [0|500] "A" EMS
+ SG_ MaxDischargeCurrent : 16|16@1+ (0.1,0) [0|500] "A" EMS
+ SG_ MaxChargeVoltage : 32|16@1+ (0.1,0) [0|1000] "V" EMS
+ SG_ MinDischargeVoltage : 48|16@1+ (0.1,0) [0|1000] "V" EMS
+
+BO_ 2550202371 BMS_Extremes: 8 BMS
+ SG_ MaxCellVoltage : 0|16@1+ (1,0) [0|5000] "mV" EMS
+ SG_ MinCellVoltage : 16|16@1+ (1,0) [0|5000] "mV" EMS
+ SG_ MaxCellIndex : 32|8@1+ (1,0) [0|239] "" EMS
+ SG_ MinCellIndex : 40|8@1+ (1,0) [0|239] "" EMS
+ SG_ MaxTemperature : 48|8@1+ (1,-40) [-40|125] "degC" EMS
+ SG_ MinTemperature : 56|8@1+ (1,-40) [-40|125] "degC" EMS
+
+BO_ 2550202372 BMS_Alarm: 4 BMS
+ SG_ Faults : 0|8@1+ (1,0) [0|255] "" EMS
+ SG_ Insulation : 16|16@1+ (1,0) [0|65535] "kOhm" EMS
+
+BO_ 2550202373 BMS_CommandAck: 3 BMS
+ SG_ Command : 0|8@1+ (1,0) [0|255] "" EMS
+ SG_ Sequence : 8|8@1+ (1,0) [0|255] "" EMS
+ SG_ Result : 16|8@1+ (1,0) [0|255] "" EMS
+
+BO_ 2565865473 EMS_Control: 2 EMS
+ SG_ Command : 0|8@1+ (1,0) [0|255] "" BMS
+ SG_ Sequence : 8|8@1+ (1,0) [0|255] "" BMS

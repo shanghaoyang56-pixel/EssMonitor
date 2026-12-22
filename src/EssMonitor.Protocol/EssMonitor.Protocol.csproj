@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EssMonitor.Core\EssMonitor.Core.csproj" />
+    <EmbeddedResource Include="Bms\bms.dbc" LogicalName="bms.dbc" />
+  </ItemGroup>
+
+</Project>

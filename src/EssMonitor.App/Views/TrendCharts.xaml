@@ -1,0 +1,11 @@
+<UserControl x:Class="EssMonitor.App.Views.TrendCharts"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sp="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF">
+    <UniformGrid Rows="2" Columns="2">
+        <sp:WpfPlot x:Name="PowerPlot" />
+        <sp:WpfPlot x:Name="SocPlot" />
+        <sp:WpfPlot x:Name="CellPlot" />
+        <sp:WpfPlot x:Name="TemperaturePlot" />
+    </UniformGrid>
+</UserControl>

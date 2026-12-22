@@ -1,0 +1,72 @@
+name: Release
+
+# 两种触发方式：
+# 1. 推送 v 开头的标签（git tag v1.0.0 && git push origin v1.0.0）
+# 2. 在 GitHub 网页 Actions → Release → Run workflow 手动触发，填版本号；工作流会自动创建 v<版本号> 标签
+# 流程：跑测试 → 发布单文件 exe → 打包 → 创建 GitHub Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（不带 v），如 1.0.0"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $version = "${{ inputs.version }}".Trim().TrimStart('v')
+          } else {
+            $version = "${{ github.ref_name }}".TrimStart('v')
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') { throw "版本号格式不对：$version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+
+      - name: Test
+        run: dotnet test -c Release --verbosity normal
+
+      - name: Publish
+        shell: pwsh
+        run: ./scripts/publish.ps1 -Version ${{ steps.version.outputs.version }}
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: EssMonitor ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          files: artifacts/*.zip
+          body: |
+            ## 下载
+
+            - `EssMonitor-win-x64.zip`：上位机 + 模拟储能柜，解压即用，不需要安装 .NET（Windows 10/11 x64）
+
+            ## 快速体验
+
+            ```powershell
+            # 1. 启动模拟储能柜（--speed 60 表示时间加快 60 倍，几分钟就能看到 SOC 变化）
+            .\EssMonitor.Simulator.exe --speed 60
+
+            # 2. 打开 EssMonitor.App.exe，点“连接”，再点“启动”
+            ```
+
+            配置、数据库和日志位于 `%LocalAppData%\EssMonitor\`。
