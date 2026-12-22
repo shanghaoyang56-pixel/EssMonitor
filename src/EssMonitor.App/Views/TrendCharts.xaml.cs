@@ -90,7 +90,7 @@ public partial class TrendCharts : UserControl
                 ? t => t.ToString("MM-dd HH:mm")
                 : t => t.ToString("HH:mm:ss"),
         };
-        plot.Font.Set(Fonts.Detect("电池")); // 选一个支持中文的字体
+        plot.Font.Set(ChartFont.Name);
 
         if (x.Length > 0)
         {

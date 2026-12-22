@@ -28,7 +28,7 @@ public sealed class ScheduleChart : WpfPlot
         Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(
             Enumerable.Range(0, 13).Select(i => i * 2.0).ToArray(),
             Enumerable.Range(0, 13).Select(i => $"{i * 2}:00").ToArray());
-        Plot.Font.Set(Fonts.Detect("计划"));
+        Plot.Font.Set(ChartFont.Name);
         Plot.Axes.SetLimits(0, 24, -110, 110);
         Refresh();
     }
