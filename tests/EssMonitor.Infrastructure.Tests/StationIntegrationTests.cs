@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
+using EssMonitor.Infrastructure.Can;
 using EssMonitor.Infrastructure.Control;
 using EssMonitor.Protocol.Bms;
+using EssMonitor.Protocol.Can;
 using EssMonitor.Protocol.Pcs;
 using EssMonitor.Simulator;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,6 +20,7 @@ public sealed class StationIntegrationTests : IAsyncLifetime
     private SimulatorHost? _simulator;
     private readonly ConcurrentQueue<CellSample> _cellSamples = new();
     private EssStation? _station;
+    private ICanBus? _bus;
     private StationSettings _settings = new();
 
     private EssStation Station => _station!;
@@ -49,7 +52,7 @@ public sealed class StationIntegrationTests : IAsyncLifetime
 
     private EssStation CreateStation(int canPort, int modbusPort)
     {
-        var station = (_settings with { CanPort = canPort, PcsPort = modbusPort }).CreateStation(NullLoggerFactory.Instance, out _);
+        var station = (_settings with { CanPort = canPort, PcsPort = modbusPort }).CreateStation(NullLoggerFactory.Instance, out _bus);
         station.AlarmRaised += _alarms.Enqueue;
         station.Operation += _operations.Enqueue;
         station.SampleProduced += _samples.Enqueue;
@@ -298,6 +301,42 @@ public sealed class StationIntegrationTests : IAsyncLifetime
         Station.CellSampleInterval = TimeSpan.FromMilliseconds(500);
         await WaitAsync(() => _cellSamples.Count >= 3, "单体电压采样");
         Assert.All(_cellSamples, c => Assert.Equal(PackLayout.CellCount, c.CellsMv.Count));
+    }
+
+    [Fact]
+    public async Task RecordsBusTrafficToAscFile()
+    {
+        await ConnectAsync();
+        var path = Path.Combine(Path.GetTempPath(), $"trace-{Guid.NewGuid():N}.asc");
+        var recorder = new AscRecorder(path);
+        var bus = _bus!;
+        void OnReceived(CanFrame f) => recorder.Write(f, transmitted: false);
+        void OnSent(CanFrame f) => recorder.Write(f, transmitted: true);
+        bus.FrameReceived += OnReceived;
+        bus.FrameSent += OnSent;
+        try
+        {
+            await Station.StartAsync();
+            await Task.Delay(1500);
+            bus.FrameReceived -= OnReceived;
+            bus.FrameSent -= OnSent;
+            await recorder.DisposeAsync();
+
+            var lines = await File.ReadAllLinesAsync(path);
+            Assert.StartsWith("date ", lines[0]);
+            Assert.Equal("End TriggerBlock", lines[^1]);
+            Assert.Equal(recorder.Count, lines.Count(l => l.Contains("   d 8 ") || l.Contains("   d 4 ") || l.Contains("   d 3 ") || l.Contains("   d 2 ")));
+            Assert.Contains(lines, l => l.Contains("18F00001x") && l.Contains("Tx")); // 合闸命令
+            Assert.True(recorder.Count > 60);
+            if (Environment.GetEnvironmentVariable("KEEP_ASC") is { } keep)
+            {
+                File.Copy(path, keep, true);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     private static string VendorDbc(uint statusId)

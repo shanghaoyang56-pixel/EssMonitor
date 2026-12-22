@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using EssMonitor.App.Services;
 using EssMonitor.Infrastructure;
 using EssMonitor.Infrastructure.Alarms;
+using EssMonitor.Infrastructure.Cloud;
 using EssMonitor.Infrastructure.Storage;
 using EssMonitor.Protocol.Bms;
 
@@ -36,6 +37,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         (_useSerialCan, _canHost, _canPort, _serialPort, _baudRate) = (s.UseSerialCan, s.CanHost, s.CanPort, s.SerialPort, s.BaudRate);
         (_pcsHost, _pcsPort, _pcsUnitId, _minSoc, _maxSoc) = (s.PcsHost, s.PcsPort, s.PcsUnitId, s.MinSoc, s.MaxSoc);
         (_dbcFile, _watchdogSeconds, _retentionDays) = (s.DbcFile, s.WatchdogSeconds, s.RetentionDays);
+        var m = s.Mqtt;
+        (_mqttEnabled, _mqttHost, _mqttPort, _mqttUseTls) = (m.Enabled, m.Host, m.Port, m.UseTls);
+        (_mqttUserName, _mqttStationId, _mqttInterval) = (m.UserName, m.StationId, m.IntervalSeconds);
 
         var t = s.Thresholds;
         Thresholds =
@@ -110,6 +114,27 @@ public sealed partial class SettingsViewModel : ObservableObject
     private int _retentionDays;
 
     [ObservableProperty]
+    private bool _mqttEnabled;
+
+    [ObservableProperty]
+    private string _mqttHost;
+
+    [ObservableProperty]
+    private int _mqttPort;
+
+    [ObservableProperty]
+    private bool _mqttUseTls;
+
+    [ObservableProperty]
+    private string _mqttUserName;
+
+    [ObservableProperty]
+    private string _mqttStationId;
+
+    [ObservableProperty]
+    private int _mqttInterval;
+
+    [ObservableProperty]
     private double _minSoc;
 
     [ObservableProperty]
@@ -126,6 +151,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         UseSerialCan = UseSerialCan, CanHost = CanHost.Trim(), CanPort = CanPort, SerialPort = SerialPort, BaudRate = BaudRate,
         PcsHost = PcsHost.Trim(), PcsPort = PcsPort, PcsUnitId = PcsUnitId, MinSoc = MinSoc, MaxSoc = MaxSoc,
         DbcFile = DbcFile, WatchdogSeconds = WatchdogSeconds, RetentionDays = RetentionDays,
+        Mqtt = new MqttOptions
+        {
+            Enabled = MqttEnabled, Host = MqttHost.Trim(), Port = MqttPort, UseTls = MqttUseTls,
+            UserName = MqttUserName.Trim(), StationId = MqttStationId.Trim(), IntervalSeconds = MqttInterval,
+        },
         Thresholds = Thresholds.Aggregate(new AlarmThresholds(), (t, row) => row.ApplyTo(t)),
     };
 
@@ -171,6 +201,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var t = s.Thresholds;
         return s.WatchdogSeconds is < 0 or > 600 ? "看门狗时限应在 0–600 秒之间"
+            : s.Mqtt.StationId.Length == 0 || s.Mqtt.StationId.IndexOfAny(['/', '+', '#', ' ']) >= 0 ? "MQTT 站号不能为空，也不能包含 / + # 和空格"
+            : s.Mqtt.Port is < 1 or > 65535 || s.Mqtt.IntervalSeconds < 1 ? "MQTT 端口或上报间隔不正确"
             : s.RetentionDays < 0 ? "保留天数不能为负"
             : s.MinSoc is < 0 or > 100 || s.MaxSoc is < 0 or > 100 || s.MinSoc + 5 > s.MaxSoc ? "SOC 上限至少要比下限高 5%，且都在 0–100 之间"
             : t.CellHighWarningMv > t.CellHighCriticalMv || t.CellSpreadWarningMv > t.CellSpreadCriticalMv ||

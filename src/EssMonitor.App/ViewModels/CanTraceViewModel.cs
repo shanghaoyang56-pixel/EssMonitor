@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using EssMonitor.App.Services;
+using EssMonitor.Infrastructure.Can;
 using EssMonitor.Protocol.Bms;
 using EssMonitor.Protocol.Can;
 
@@ -35,7 +37,7 @@ public sealed partial class CanTraceItem(uint id, string name) : ObservableObjec
 /// CAN 报文监视：每个 ID 一行，显示次数、周期、最新数据和 DBC 解析结果（类似 CANalyzer 的固定视图）。
 /// 接收线程只更新字典，界面每 500 ms 刷新一次，报文再多也不会卡界面。
 /// </summary>
-public sealed partial class CanTraceViewModel : ObservableObject
+public sealed partial class CanTraceViewModel(IDialogService dialogs) : ObservableObject
 {
     private sealed class Entry
     {
@@ -48,6 +50,7 @@ public sealed partial class CanTraceViewModel : ObservableObject
 
     private readonly ConcurrentDictionary<uint, Entry> _entries = new();
     private readonly Dictionary<uint, CanTraceItem> _items = [];
+    private volatile AscRecorder? _recorder;
 
     /// <summary>解析用的 DBC，连接时设为实际使用的那份。</summary>
     public DbcDatabase Dbc { get; set; } = BmsProtocol.Dbc;
@@ -57,6 +60,52 @@ public sealed partial class CanTraceViewModel : ObservableObject
     /// <summary>隐藏 68 个电芯、温度分帧，只看汇总报文。</summary>
     [ObservableProperty]
     private bool _hideCellFrames = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RecordButtonText))]
+    private bool _isRecording;
+
+    public string RecordButtonText => IsRecording ? "停止录制" : "录制为 ASC";
+
+    [ObservableProperty]
+    private string _recordText = "ASC 文件可用 CANoe、CANalyzer 等工具打开";
+
+    [RelayCommand]
+    private async Task ToggleRecordingAsync()
+    {
+        if (IsRecording)
+        {
+            await StopRecordingAsync();
+        }
+        else if (dialogs.SaveFile("CAN 报文 ASC|*.asc", $"can_{DateTime.Now:yyyyMMdd_HHmmss}.asc") is { } path)
+        {
+            StartRecording(path);
+        }
+    }
+
+    public void StartRecording(string path)
+    {
+        try
+        {
+            _recorder = new AscRecorder(path);
+            (IsRecording, RecordText) = (true, $"正在录制：{path}");
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            RecordText = $"无法录制：{ex.Message}";
+        }
+    }
+
+    public async Task StopRecordingAsync()
+    {
+        if (_recorder is { } recorder)
+        {
+            _recorder = null;
+            IsRecording = false;
+            await recorder.DisposeAsync();
+            RecordText = recorder.Error is { } error ? $"录制中断：{error}" : $"已录制 {recorder.Count} 帧";
+        }
+    }
 
     partial void OnHideCellFramesChanged(bool value) => Rebuild();
 
@@ -70,6 +119,7 @@ public sealed partial class CanTraceViewModel : ObservableObject
     /// <summary>接收线程上调用。</summary>
     public void OnFrame(CanFrame frame, string direction)
     {
+        _recorder?.Write(frame, transmitted: direction == "TX");
         var now = Stopwatch.GetTimestamp();
         var entry = _entries.GetOrAdd(frame.Id, _ => new Entry { Frame = frame, Direction = direction });
         lock (entry)

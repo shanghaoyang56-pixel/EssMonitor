@@ -19,6 +19,9 @@ public sealed record SimulatorOptions
 
     public int ModbusPort { get; init; } = 5020;
 
+    /// <summary>内置 MQTT 服务器端口，不填则不启动。</summary>
+    public int? MqttPort { get; init; }
+
     public double InitialSoc { get; init; } = 60;
 
     /// <summary>SOC 和电量累计的加速倍数。</summary>

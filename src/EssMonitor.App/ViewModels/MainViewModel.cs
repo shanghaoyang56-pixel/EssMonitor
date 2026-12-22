@@ -8,6 +8,7 @@ using EssMonitor.App.Services;
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
 using EssMonitor.Infrastructure.Can;
+using EssMonitor.Infrastructure.Cloud;
 using EssMonitor.Infrastructure.Control;
 using EssMonitor.Infrastructure.Storage;
 using EssMonitor.Protocol.Bms;
@@ -47,18 +48,24 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ConcurrentQueue<AlarmEvent> _alarmQueue = new();
     private readonly ConcurrentQueue<OperationLog> _operationQueue = new();
     private readonly ConcurrentQueue<EssSample> _sampleQueue = new();
+    private readonly string _databasePath;
     private EssStation? _station;
+    private volatile MqttUplink? _uplink;
+    private MqttOptions? _mqttOptions;
+    private Task _uplinkClosing = Task.CompletedTask;
     private int _tick;
 
     public MainViewModel(ILoggerFactory loggers, EssRecorder recorder, IDialogService dialogs, CellsViewModel cells,
         CanTraceViewModel canTrace, ScheduleViewModel schedule, SettingsViewModel settings, HistoryViewModel history,
-        CellAnalysisViewModel cellAnalysis, EnergyViewModel energy)
+        CellAnalysisViewModel cellAnalysis, EnergyViewModel energy, EssRepository repository)
     {
         (_loggers, _recorder, _dialogs) = (loggers, recorder, dialogs);
         (Cells, CanTrace, Schedule, Settings, History) = (cells, canTrace, schedule, settings, history);
 
         (CellAnalysis, Energy) = (cellAnalysis, energy);
         _recorder.RetentionDays = settings.RetentionDays;
+        _databasePath = repository.DatabasePath;
+        ApplyMqtt(settings.Build().Mqtt);
 
         Schedule.Applied += s =>
         {
@@ -70,6 +77,7 @@ public sealed partial class MainViewModel : ObservableObject
         Settings.Saved += s =>
         {
             _recorder.RetentionDays = s.RetentionDays;
+            ApplyMqtt(s.Mqtt);
             if (_station is not null)
             {
                 _station.Alarms.Thresholds = s.Thresholds;
@@ -219,6 +227,9 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>已得到云平台确认的消息数。</summary>
+    public long UplinkSent => _uplink?.Sent ?? 0;
+
     /// <summary>演示模式用：缩短单体电压的记录间隔。</summary>
     public TimeSpan? CellSampleInterval { get; set; }
 
@@ -244,6 +255,7 @@ public sealed partial class MainViewModel : ObservableObject
         station.AlarmRaised += a =>
         {
             _recorder.Post(a);
+            _uplink?.Post(a);
             _alarmQueue.Enqueue(a);
         };
         station.Operation += o =>
@@ -254,6 +266,7 @@ public sealed partial class MainViewModel : ObservableObject
         station.SampleProduced += s =>
         {
             _recorder.Post(s);
+            _uplink?.Post(s);
             _sampleQueue.Enqueue(s);
         };
         station.CellSampleProduced += _recorder.Post;
@@ -332,7 +345,44 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task ShutdownAsync()
     {
         await CloseStationAsync();
+        await CanTrace.StopRecordingAsync();
+        ApplyMqtt(new MqttOptions());
+        await _uplinkClosing;
         await _recorder.DisposeAsync();
+    }
+
+    /// <summary>
+    /// 按新的选项启停上报。上报和设备连接无关，启动软件就会补传以前没发出去的数据。
+    /// 密码从环境变量读取，不写进明文的配置文件。
+    /// </summary>
+    private void ApplyMqtt(MqttOptions options)
+    {
+        if (options == _mqttOptions)
+        {
+            return;
+        }
+
+        _mqttOptions = options;
+        var (old, closing) = (_uplink, _uplinkClosing);
+        _uplink = null;
+        _uplinkClosing = SwitchAsync();
+
+        async Task SwitchAsync()
+        {
+            await closing;
+            if (old is not null)
+            {
+                await old.DisposeAsync();
+            }
+
+            if (options.Enabled && options == _mqttOptions)
+            {
+                var uplink = new MqttUplink(options, new MqttOutbox(_databasePath), _loggers.CreateLogger("MQTT"),
+                    Environment.GetEnvironmentVariable("ESSMONITOR_MQTT_PASSWORD"));
+                uplink.Start();
+                _uplink = uplink;
+            }
+        }
     }
 
     private async Task<bool> LeaveRunningDeviceAsync()
@@ -419,6 +469,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         var can = view.Can;
         StatusBar = $"CAN 收 {can.Received} 帧状态报文，丢 {can.Lost}，格式错误 {can.ParseErrors}，接收率 {can.ReceiveRate:P2}" +
+                    (_uplink is { } u ? $"    MQTT {(u.IsConnected ? "已连接" : "未连接")}，已上报 {u.Sent}，待发 {u.Pending}" : "") +
                     (_recorder.LastError is { } e ? $"    写库失败：{e}" : "");
     }
 

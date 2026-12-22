@@ -11,6 +11,8 @@ public static class SimulatorProgram
           --can <端口>        CAN（SLCAN over TCP）端口，默认 9200
           --serial <串口>     CAN 改走串口，如 COM4（配合 com0com 虚拟串口）
           --modbus <端口>     PCS 的 Modbus TCP 端口，默认 5020
+          --mqtt <端口>       启动内置 MQTT 服务器代替云平台，打印收到的消息
+          --dbc <文件>        BMS 使用另一份 DBC，模拟更换 BMS 厂家
           --soc <0-100>       初始 SOC，默认 60
           --speed <倍数>      SOC 变化加速倍数，默认 1，演示可用 60
           --corrupt <0-1>     CAN 报文损坏概率
@@ -31,7 +33,7 @@ public static class SimulatorProgram
 
             options = Parse(args);
         }
-        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        catch (Exception ex) when (ex is ArgumentException or FormatException or IOException)
         {
             Console.Error.WriteLine(ex.Message);
             Console.Error.WriteLine(Usage);
@@ -45,7 +47,14 @@ public static class SimulatorProgram
             stop.TrySetResult();
         };
 
-        await using var host = new SimulatorHost(options, m => Console.WriteLine($"[{DateTime.Now:HH:mm:ss.fff}] {m}"));
+        void Log(string message) => Console.WriteLine($"[{DateTime.Now:HH:mm:ss.fff}] {message}");
+        await using var host = new SimulatorHost(options, Log);
+        await using var broker = options.MqttPort is { } port ? new MqttBroker(port, Log) : null;
+        if (broker is not null)
+        {
+            await broker.StartAsync();
+        }
+
         host.Start();
         var finished = await Task.WhenAny(stop.Task, host.Completion);
         if (finished != stop.Task && await host.Completion is { IsFaulted: true } failed)
@@ -72,6 +81,8 @@ public static class SimulatorProgram
                 "--can" => o with { CanPort = Int() },
                 "--serial" => o with { SerialPort = value },
                 "--modbus" => o with { ModbusPort = Int() },
+                "--mqtt" => o with { MqttPort = Int() },
+                "--dbc" => o with { Dbc = Protocol.Bms.BmsProtocol.LoadExternal(value) },
                 "--soc" => o with { InitialSoc = Num() },
                 "--speed" => o with { Speed = Num() },
                 "--corrupt" => o with { CorruptRate = Num() },

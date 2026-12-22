@@ -484,6 +484,8 @@
                     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="2,0,0,8">
                         <CheckBox Content="隐藏电芯和温度分帧" IsChecked="{Binding HideCellFrames}" VerticalAlignment="Center" Margin="0,0,16,0" />
                         <Button Content="清空" Command="{Binding ClearCommand}" />
+                        <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordingCommand}" />
+                        <TextBlock Text="{Binding RecordText}" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
                     </StackPanel>
                     <DataGrid ItemsSource="{Binding Items}" IsReadOnly="True" FontFamily="Consolas, Microsoft YaHei" EnableRowVirtualization="True">
                         <DataGrid.Columns>
@@ -568,6 +570,24 @@
                                             <Button Content="选择文件" Command="{Binding BrowseDbcCommand}" />
                                             <Button Content="恢复内置" Command="{Binding ResetDbcCommand}" />
                                         </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="云平台上报（MQTT）" Style="{StaticResource SectionTitle}" />
+                                        <CheckBox Content="启用，断网时本地缓存、恢复后补传" IsChecked="{Binding MqttEnabled}" Margin="0,0,0,6" />
+                                        <Grid IsEnabled="{Binding MqttEnabled}">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                            <TextBlock Text="服务器" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding MqttHost}" Margin="0,2" />
+                                            <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding MqttPort}" Margin="0,2" />
+                                            <TextBlock Grid.Row="2" Text="站号" VerticalAlignment="Center" /><TextBox Grid.Row="2" Grid.Column="1" Text="{Binding MqttStationId}" Margin="0,2" />
+                                            <TextBlock Grid.Row="3" Text="用户名" VerticalAlignment="Center" /><TextBox Grid.Row="3" Grid.Column="1" Text="{Binding MqttUserName}" Margin="0,2" />
+                                            <TextBlock Grid.Row="4" Text="上报间隔 s" VerticalAlignment="Center" /><TextBox Grid.Row="4" Grid.Column="1" Text="{Binding MqttInterval}" Margin="0,2" />
+                                            <CheckBox Grid.Row="5" Grid.Column="1" Content="使用 TLS 加密" IsChecked="{Binding MqttUseTls}" Margin="0,6,0,0" />
+                                        </Grid>
+                                        <TextBlock Text="密码通过环境变量 ESSMONITOR_MQTT_PASSWORD 提供，不保存在配置文件里。" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,8,0,0" />
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource Card}">

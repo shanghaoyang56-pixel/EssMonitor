@@ -12,7 +12,7 @@ using EssMonitor.Infrastructure.Storage;
 namespace EssMonitor.App.Services;
 
 /// <summary>
-/// 演示模式：连上模拟储能柜（默认端口），启动、充放电、逐页截图，然后退出。
+/// 演示模式：连上模拟储能柜（默认端口，需要加 --mqtt 1883），启动、充放电、逐页截图，然后退出。
 /// 任何一步不符合预期都以非 0 退出码结束，可以当作界面冒烟测试。
 /// </summary>
 public static class DemoRunner
@@ -25,9 +25,12 @@ public static class DemoRunner
             Directory.CreateDirectory(directory);
             await SeedHistoryAsync(repository);
             vm.CellSampleInterval = TimeSpan.FromSeconds(1);
+            (vm.Settings.MqttEnabled, vm.Settings.MqttInterval) = (true, 1);
+            vm.Settings.SaveCommand.Execute(null);
             vm.ConnectCommand.Execute(null);
             await WaitAsync(() => vm.StartCommand.CanExecute(null), "连接设备");
 
+            vm.CanTrace.StartRecording(Path.Combine(directory, "can.asc"));
             await vm.StartCommand.ExecuteAsync(null);
             await WaitAsync(() => vm.State == StationState.Running, "启动");
 
@@ -52,6 +55,7 @@ public static class DemoRunner
             await Task.Delay(TimeSpan.FromSeconds(20));
 
             await vm.History.Last10MinutesCommand.ExecuteAsync(null);
+            await WaitAsync(() => vm.UplinkSent > 10, "MQTT 上报");
             await vm.CellAnalysis.AnalyzeCommand.ExecuteAsync("1");
             if (vm.CellAnalysis.Rows.Count == 0)
             {

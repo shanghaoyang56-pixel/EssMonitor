@@ -39,7 +39,7 @@ jobs:
             if ($app.ExitCode -ne 0) { throw "界面演示失败，退出码 $($app.ExitCode)" }
           }
           New-Item -ItemType Directory -Force screenshots | Out-Null
-          Run-Demo @("--speed", "60") @()
+          Run-Demo @("--speed", "60", "--mqtt", "1883") @()
           Run-Demo @("--speed", "30", "--fault", "cell-ov", "--fault-after", "28") @("--expect-fault")
           Get-ChildItem screenshots
 
