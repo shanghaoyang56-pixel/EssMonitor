@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using EssMonitor.Core.Models;
+using EssMonitor.Infrastructure.Analysis;
 
 namespace EssMonitor.Infrastructure.Storage;
 
@@ -16,6 +17,17 @@ public static class CsvExporter
         foreach (var s in samples)
         {
             await writer.WriteLineAsync(Format(s));
+        }
+    }
+
+    public static async Task ExportAsync(IEnumerable<DailyEnergy> days, string path)
+    {
+        await using var writer = new StreamWriter(path, append: false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        await writer.WriteLineAsync("日期,充电(kWh),放电(kWh),充电成本(元),放电收入(元),收益(元),综合效率(%),数据缺口");
+        foreach (var d in days)
+        {
+            await writer.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
+                $"{d.Date:yyyy-MM-dd},{d.ChargedKwh:0.0},{d.DischargedKwh:0.0},{d.ChargeCost:0.00},{d.DischargeRevenue:0.00},{d.Profit:0.00},{d.Efficiency * 100:0.0},{(d.HasGap ? "有" : "")}"));
         }
     }
 

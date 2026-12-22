@@ -4,7 +4,10 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using EssMonitor.App.ViewModels;
 using EssMonitor.App.Views;
+using EssMonitor.Core;
+using EssMonitor.Core.Models;
 using EssMonitor.Infrastructure.Control;
+using EssMonitor.Infrastructure.Storage;
 
 namespace EssMonitor.App.Services;
 
@@ -14,12 +17,13 @@ namespace EssMonitor.App.Services;
 /// </summary>
 public static class DemoRunner
 {
-    public static async Task RunAsync(MainWindow window, MainViewModel vm, string directory, bool expectFault)
+    public static async Task RunAsync(MainWindow window, MainViewModel vm, EssRepository repository, string directory, bool expectFault)
     {
         var exitCode = 0;
         try
         {
             Directory.CreateDirectory(directory);
+            await SeedHistoryAsync(repository);
             vm.CellSampleInterval = TimeSpan.FromSeconds(1);
             vm.ConnectCommand.Execute(null);
             await WaitAsync(() => vm.StartCommand.CanExecute(null), "连接设备");
@@ -54,8 +58,14 @@ public static class DemoRunner
                 throw new InvalidOperationException("没有单体电压记录");
             }
 
+            await vm.Energy.QueryCommand.ExecuteAsync("7");
+            if (vm.Energy.Rows.Count < 7)
+            {
+                throw new InvalidOperationException($"日报表只有 {vm.Energy.Rows.Count} 天");
+            }
+
             await CaptureTabsAsync(window, directory, "",
-                ["overview", "cells", "cell-analysis", "alarms", "schedule", "history", "can", "settings"]);
+                ["overview", "cells", "cell-analysis", "alarms", "schedule", "energy", "history", "can", "settings"]);
 
             await vm.StopCommand.ExecuteAsync(null);
             await WaitAsync(() => vm.State == StationState.Stopped, "停机");
@@ -68,6 +78,31 @@ public static class DemoRunner
 
         await vm.ShutdownAsync();
         Application.Current.Shutdown(exitCode);
+    }
+
+    /// <summary>写入前 6 天的模拟运行数据（每分钟一条，按默认计划充放电），让日报表有内容可看。</summary>
+    private static async Task SeedHistoryAsync(EssRepository repository)
+    {
+        const double lossFactor = 0.955;
+        var plan = PowerSchedule.Default;
+        var samples = new List<EssSample>();
+        var random = new Random(1);
+        double soc = 30, charged = 12_000, discharged = 11_300;
+        var start = DateTime.Today.AddDays(-6);
+        for (var t = start; t < DateTime.Today; t = t.AddMinutes(1))
+        {
+            var kw = plan.PowerAt(t.TimeOfDay) * (0.9 + 0.1 * Math.Sin(t.DayOfYear * 1.7));
+            kw = (kw > 0 && soc <= 10) || (kw < 0 && soc >= 95) ? 0 : kw;
+            var kwh = Math.Abs(kw) / 60;
+            (charged, discharged) = kw < 0 ? (charged + kwh, discharged) : (charged, discharged + kwh);
+            soc += (kw < 0 ? kwh * lossFactor : -kwh / lossFactor) / PackLayout.RatedEnergyKwh * 100;
+            var cell = 3280 + (int)(soc * 0.6);
+            samples.Add(new EssSample(t, cell * 0.24, kw * 1000 / (cell * 0.24), soc, kw, kw, cell + 2, cell - 2,
+                28 + random.Next(2), 25, "Running", charged, discharged));
+        }
+
+        await repository.InitializeAsync();
+        await repository.WriteAsync(samples, [], []);
     }
 
     private static async Task CaptureTabsAsync(MainWindow window, string directory, string prefix, string[] names)

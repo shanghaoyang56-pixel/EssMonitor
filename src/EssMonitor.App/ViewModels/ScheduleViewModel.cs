@@ -65,7 +65,7 @@ public sealed partial class ScheduleViewModel : ObservableObject
         var segments = new List<ScheduleSegment>();
         foreach (var row in Rows)
         {
-            if (!TryParseTime(row.Start, out var start) || !TryParseTime(row.End, out var end) ||
+            if (!TimeText.TryParse(row.Start, out var start) || !TimeText.TryParse(row.End, out var end) ||
                 !double.TryParse(row.Power, NumberStyles.Float, CultureInfo.InvariantCulture, out var power))
             {
                 Show($"格式不对：{row.Start} - {row.End}，{row.Power}。时间写成 08:30，功率写数字", true);
@@ -96,21 +96,7 @@ public sealed partial class ScheduleViewModel : ObservableObject
         Rows.Clear();
         foreach (var s in schedule.Segments)
         {
-            Rows.Add(new ScheduleRow { Start = Format(s.Start), End = Format(s.End), Power = s.PowerKw.ToString(CultureInfo.InvariantCulture) });
+            Rows.Add(new ScheduleRow { Start = TimeText.Format(s.Start), End = TimeText.Format(s.End), Power = s.PowerKw.ToString(CultureInfo.InvariantCulture) });
         }
-    }
-
-    private static string Format(TimeSpan t) => t == TimeSpan.FromDays(1) ? "24:00" : t.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
-
-    private static bool TryParseTime(string text, out TimeSpan time)
-    {
-        text = text.Trim();
-        if (text == "24:00")
-        {
-            time = TimeSpan.FromDays(1);
-            return true;
-        }
-
-        return TimeSpan.TryParseExact(text, [@"hh\:mm", @"h\:mm"], CultureInfo.InvariantCulture, out time);
     }
 }

@@ -52,12 +52,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     public MainViewModel(ILoggerFactory loggers, EssRecorder recorder, IDialogService dialogs, CellsViewModel cells,
         CanTraceViewModel canTrace, ScheduleViewModel schedule, SettingsViewModel settings, HistoryViewModel history,
-        CellAnalysisViewModel cellAnalysis)
+        CellAnalysisViewModel cellAnalysis, EnergyViewModel energy)
     {
         (_loggers, _recorder, _dialogs) = (loggers, recorder, dialogs);
         (Cells, CanTrace, Schedule, Settings, History) = (cells, canTrace, schedule, settings, history);
 
-        CellAnalysis = cellAnalysis;
+        (CellAnalysis, Energy) = (cellAnalysis, energy);
         _recorder.RetentionDays = settings.RetentionDays;
 
         Schedule.Applied += s =>
@@ -87,6 +87,7 @@ public sealed partial class MainViewModel : ObservableObject
     public SettingsViewModel Settings { get; }
     public HistoryViewModel History { get; }
     public CellAnalysisViewModel CellAnalysis { get; }
+    public EnergyViewModel Energy { get; }
 
     public ObservableCollection<AlarmRow> ActiveAlarms { get; } = [];
     public ObservableCollection<AlarmRow> AlarmLog { get; } = [];

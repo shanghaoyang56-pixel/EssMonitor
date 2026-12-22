@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using EssMonitor.Infrastructure.Alarms;
+using EssMonitor.Infrastructure.Analysis;
 using EssMonitor.Infrastructure.Can;
 using EssMonitor.Infrastructure.Control;
 using EssMonitor.Infrastructure.Pcs;
@@ -34,6 +35,7 @@ public sealed record StationSettings
     public double MinSoc { get; init; } = 10;
     public double MaxSoc { get; init; } = 95;
     public AlarmThresholds Thresholds { get; init; } = new();
+    public IReadOnlyList<TariffSegment> Tariff { get; init; } = TariffPlan.Default.Segments;
     public IReadOnlyList<ScheduleSegment> Schedule { get; init; } = PowerSchedule.Default.Segments;
 
     public EssStation CreateStation(ILoggerFactory loggers, out ICanBus bus)

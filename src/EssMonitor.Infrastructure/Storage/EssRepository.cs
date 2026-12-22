@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using Dapper;
 using EssMonitor.Core.Models;
+using EssMonitor.Infrastructure.Analysis;
 using Microsoft.Data.Sqlite;
 
 namespace EssMonitor.Infrastructure.Storage;
@@ -95,6 +96,21 @@ public sealed class EssRepository
             ORDER BY time
             """, new { range.From, range.To, Bucket = bucket });
         return rows.Select(r => new CellSample(DateTimeOffset.FromUnixTimeMilliseconds(r.Time), DecodeCells(r.Cells))).ToList();
+    }
+
+    /// <summary>
+    /// 每分钟取一条累计电量。PCS 离线时记录的是 0、旧版本数据也是 0，都排除掉，否则会被当成表底清零。
+    /// </summary>
+    public async Task<IReadOnlyList<EnergyReading>> QueryEnergyAsync(DateTimeOffset from, DateTimeOffset to)
+    {
+        await using var db = await OpenAsync();
+        var rows = await db.QueryAsync<(long Time, double Charged, double Discharged, double Soc)>(
+            """
+            SELECT MIN(time), charged, discharged, soc FROM sample
+            WHERE time BETWEEN @From AND @To AND charged + discharged > 0
+            GROUP BY time / 60000 ORDER BY time
+            """, new { From = from.ToUnixTimeMilliseconds(), To = to.ToUnixTimeMilliseconds() });
+        return rows.Select(r => new EnergyReading(DateTimeOffset.FromUnixTimeMilliseconds(r.Time), r.Charged, r.Discharged, r.Soc)).ToList();
     }
 
     /// <summary>删除早于 cutoff 的运行数据和单体电压，返回删除的行数。</summary>

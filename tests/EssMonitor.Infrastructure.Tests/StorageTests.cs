@@ -162,6 +162,20 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public async Task EnergyQuerySkipsRowsWithoutMeterReadings()
+    {
+        var repo = new EssRepository(DbPath);
+        await repo.InitializeAsync();
+        await repo.WriteAsync(Enumerable.Range(0, 300)
+            .Select(i => Sample(i) with { ChargedKwh = i is > 100 and < 200 ? 0 : 1000 + i, DischargedKwh = 0 }).ToList(), [], []);
+
+        var readings = await repo.QueryEnergyAsync(T0, T0.AddHours(1));
+        Assert.Equal(4, readings.Count); // 5 分钟里第 3 分钟全部无效，其余每分钟一条
+        Assert.All(readings, r => Assert.True(r.ChargedKwh >= 1000));
+        Assert.Equal(readings.OrderBy(r => r.Time), readings);
+    }
+
+    [Fact]
     public async Task CsvHasBomAndUsesInvariantNumbers()
     {
         var original = CultureInfo.CurrentCulture;

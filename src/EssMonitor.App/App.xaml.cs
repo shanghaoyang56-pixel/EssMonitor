@@ -59,6 +59,7 @@ public partial class App : Application
                 services.AddSingleton<SettingsViewModel>();
                 services.AddSingleton<HistoryViewModel>();
                 services.AddSingleton<CellAnalysisViewModel>();
+                services.AddSingleton<EnergyViewModel>();
                 services.AddSingleton<MainViewModel>();
                 services.AddSingleton<MainWindow>();
             })
@@ -71,7 +72,8 @@ public partial class App : Application
 
         if (demoDirectory is not null)
         {
-            _ = DemoRunner.RunAsync(window, _host.Services.GetRequiredService<MainViewModel>(), demoDirectory,
+            _ = DemoRunner.RunAsync(window, _host.Services.GetRequiredService<MainViewModel>(),
+                _host.Services.GetRequiredService<EssRepository>(), demoDirectory,
                 e.Args.Contains("--expect-fault"));
         }
     }
