@@ -443,10 +443,12 @@ public sealed partial class MainViewModel : ObservableObject
             SamplesArrived?.Invoke(samples);
         }
 
-        if (!view.ActiveAlarms.SequenceEqual(ActiveAlarms.Select(a => a.Alarm)))
+        // 先排序再比较：内容没变就不重建列表，否则每次刷新都会闪烁。
+        var alarms = view.ActiveAlarms.OrderByDescending(a => a.Level).ToList();
+        if (!alarms.SequenceEqual(ActiveAlarms.Select(a => a.Alarm)))
         {
             ActiveAlarms.Clear();
-            foreach (var alarm in view.ActiveAlarms.OrderByDescending(a => a.Level))
+            foreach (var alarm in alarms)
             {
                 ActiveAlarms.Add(new AlarmRow(alarm));
             }
