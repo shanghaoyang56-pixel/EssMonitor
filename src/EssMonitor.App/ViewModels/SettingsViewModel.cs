@@ -186,7 +186,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void Save()
     {
         var settings = Build();
-        if (Validate(settings) is { } problem)
+        if (settings.Validate() is { } problem)
         {
             (Message, HasError) = (problem, true);
             return;
@@ -195,20 +195,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         _store.Save(settings);
         Saved?.Invoke(settings);
         (Message, HasError) = ($"已保存（{DateTime.Now:HH:mm:ss}）。阈值和 SOC 范围立即生效，连接参数下次连接生效", false);
-    }
-
-    private static string? Validate(StationSettings s)
-    {
-        var t = s.Thresholds;
-        return s.WatchdogSeconds is < 0 or > 600 ? "看门狗时限应在 0–600 秒之间"
-            : s.Mqtt.StationId.Length == 0 || s.Mqtt.StationId.IndexOfAny(['/', '+', '#', ' ']) >= 0 ? "MQTT 站号不能为空，也不能包含 / + # 和空格"
-            : s.Mqtt.Port is < 1 or > 65535 || s.Mqtt.IntervalSeconds < 1 ? "MQTT 端口或上报间隔不正确"
-            : s.RetentionDays < 0 ? "保留天数不能为负"
-            : s.MinSoc is < 0 or > 100 || s.MaxSoc is < 0 or > 100 || s.MinSoc + 5 > s.MaxSoc ? "SOC 上限至少要比下限高 5%，且都在 0–100 之间"
-            : t.CellHighWarningMv > t.CellHighCriticalMv || t.CellSpreadWarningMv > t.CellSpreadCriticalMv ||
-              t.TemperatureHighWarning > t.TemperatureHighCritical ? "过压、压差、高温的一级阈值不能高于二级"
-            : t.CellLowWarningMv < t.CellLowCriticalMv || t.InsulationWarningKohm < t.InsulationCriticalKohm ? "欠压、绝缘的一级阈值不能低于二级"
-            : null;
     }
 
     private static string[] GetSerialPorts()

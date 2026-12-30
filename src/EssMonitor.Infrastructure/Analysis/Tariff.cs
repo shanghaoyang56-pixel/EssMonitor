@@ -27,7 +27,7 @@ public sealed record TariffPlan(IReadOnlyList<TariffSegment> Segments)
     /// <summary>检查价格合法，且全天每一分钟恰好属于一段；没有问题返回 null。</summary>
     public string? Validate()
     {
-        if (Segments.FirstOrDefault(s => s.Price < 0 || s.Start == s.End || s.Start >= T(24) || s.End > T(24)) is { } bad)
+        if (Segments.FirstOrDefault(s => !double.IsFinite(s.Price) || s.Price < 0 || s.Start == s.End || s.Start >= T(24) || s.End > T(24)) is { } bad)
         {
             return string.Create(CultureInfo.InvariantCulture, $"电价时段无效：{bad.Start:hh\\:mm} 起，{bad.Price} 元");
         }

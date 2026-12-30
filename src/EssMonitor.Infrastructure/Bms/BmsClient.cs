@@ -21,6 +21,12 @@ public sealed class BmsClient : IDisposable
 {
     public static readonly TimeSpan OfflineTimeout = TimeSpan.FromSeconds(3);
 
+    /// <summary>
+    /// 状态报文正常，但限流、极值、告警报文超过这个时间没有更新，数据就不能再用于控制和保护。
+    /// 这几种报文最慢 1 秒一帧，5 秒允许偶尔丢几帧。
+    /// </summary>
+    public static readonly TimeSpan DataTimeout = TimeSpan.FromSeconds(5);
+
     [Flags]
     private enum Parts
     {
@@ -32,6 +38,10 @@ public sealed class BmsClient : IDisposable
         All = Status | Limits | Extremes | Alarm,
     }
 
+    private static readonly (Parts Part, string Message)[] MonitoredParts =
+        [(Parts.Limits, "BMS_Limits"), (Parts.Extremes, "BMS_Extremes"), (Parts.Alarm, "BMS_Alarm")];
+
+    private readonly Dictionary<Parts, long> _partTimes = MonitoredParts.ToDictionary(p => p.Part, _ => 0L);
     private readonly ICanBus _bus;
     private readonly DbcDatabase _dbc;
     private readonly ILogger _logger;
@@ -78,8 +88,23 @@ public sealed class BmsClient : IDisposable
             {
                 CellsMv = (ushort[])_cells.Clone(),
                 Temperatures = (double[])_temperatures.Clone(),
-                IsComplete = _parts == Parts.All,
+                IsComplete = _parts == Parts.All && MissingMessages is null,
             };
+        }
+    }
+
+    /// <summary>BMS 在线，但超过 DataTimeout 没收到的报文名；没有则为 null。</summary>
+    public string? MissingMessages
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var missing = IsOnline
+                    ? MonitoredParts.Where(p => _time.GetElapsedTime(_partTimes[p.Part]) >= DataTimeout).Select(p => p.Message).ToList()
+                    : [];
+                return missing.Count == 0 ? null : string.Join("、", missing);
+            }
         }
     }
 
@@ -160,6 +185,16 @@ public sealed class BmsClient : IDisposable
             switch (message.Name)
             {
                 case "BMS_Status":
+                    if (!IsOnline)
+                    {
+                        // 刚上线：旧数据作废，其他报文从现在开始计时。
+                        _parts = Parts.None;
+                        foreach (var (part, _) in MonitoredParts)
+                        {
+                            _partTimes[part] = _time.GetTimestamp();
+                        }
+                    }
+
                     TrackLife((byte)v["LifeCounter"]);
                     Interlocked.Exchange(ref _lastStatus, _time.GetTimestamp());
                     _state = _state with
@@ -177,7 +212,7 @@ public sealed class BmsClient : IDisposable
 
                 case "BMS_Limits":
                     _state = _state with { MaxChargeCurrent = v["MaxChargeCurrent"], MaxDischargeCurrent = v["MaxDischargeCurrent"] };
-                    _parts |= Parts.Limits;
+                    Received(Parts.Limits);
                     break;
 
                 case "BMS_Extremes":
@@ -190,12 +225,12 @@ public sealed class BmsClient : IDisposable
                         MaxTemperature = v["MaxTemperature"],
                         MinTemperature = v["MinTemperature"],
                     };
-                    _parts |= Parts.Extremes;
+                    Received(Parts.Extremes);
                     break;
 
                 case "BMS_Alarm":
                     _state = _state with { Faults = (BmsFaults)(byte)v["Faults"], InsulationKohm = v["Insulation"] };
-                    _parts |= Parts.Alarm;
+                    Received(Parts.Alarm);
                     break;
 
                 case "BMS_CommandAck":
@@ -207,6 +242,12 @@ public sealed class BmsClient : IDisposable
                     break;
             }
         }
+    }
+
+    private void Received(Parts part)
+    {
+        _parts |= part;
+        _partTimes[part] = _time.GetTimestamp();
     }
 
     private void TrackLife(byte life)

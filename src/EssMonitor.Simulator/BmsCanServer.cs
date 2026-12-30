@@ -172,7 +172,7 @@ public sealed class BmsCanServer(BatteryPlant plant, Action<string> log, double 
             ("PackVoltage", s.Voltage), ("PackCurrent", s.Current), ("Soc", s.Soc), ("State", (int)s.State),
             ("ContactorClosed", s.ContactorClosed ? 1 : 0), ("Soh", s.Soh), ("LifeCounter", _life++));
 
-        if (tick % 5 == 0)
+        if (tick % 5 == 0 && plant.Scenario != FaultScenario.BmsPartial)
         {
             yield return dbc["BMS_Extremes"].Encode(
                 ("MaxCellVoltage", s.MaxCellMv), ("MinCellVoltage", s.MinCellMv),

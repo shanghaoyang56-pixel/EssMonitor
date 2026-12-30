@@ -168,6 +168,7 @@ public sealed class StationIntegrationTests : IAsyncLifetime
 
         Plant.Inject(FaultScenario.None);
         await WaitAsync(() => Station.GetView().Bms is not null, "BMS 恢复");
+        await WaitAsync(() => !Plant.GetBms().ContactorClosed, "离线期间没能分的闸，恢复后补上");
         Assert.Null(await Station.ResetFaultAsync());
     }
 

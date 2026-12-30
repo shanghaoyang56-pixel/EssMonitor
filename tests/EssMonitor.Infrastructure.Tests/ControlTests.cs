@@ -98,6 +98,7 @@ public class PowerScheduleTests
         Assert.Contains("重叠", new PowerSchedule([Segment(22, 6, -35), Segment(5, 7, 50)]).Validate());
         Assert.Contains("额定", new PowerSchedule([Segment(9, 12, 150)]).Validate());
         Assert.Contains("无效", new PowerSchedule([Segment(9, 9, 50)]).Validate());
+        Assert.Contains("额定", new PowerSchedule([Segment(9, 12, double.NaN)]).Validate());
         Assert.Null(new PowerSchedule([Segment(9, 12, 50), Segment(12, 13, -50)]).Validate()); // 首尾相接不算重叠
     }
 }
@@ -132,6 +133,16 @@ public class AlarmEngineTests
         Assert.Empty(engine.Evaluate(Input(), T0.AddMilliseconds(200)));
         Assert.Empty(engine.Evaluate(Input(3700), T0.AddMilliseconds(400))); // 重新计时
         Assert.Empty(engine.Evaluate(Input(3700), T0.AddMilliseconds(600)));
+    }
+
+    [Fact]
+    public void ClockRollbackOnlyRestartsTheDelay()
+    {
+        var engine = new AlarmEngine();
+        Assert.Empty(engine.Evaluate(Input(3700), T0));
+        var back = T0.AddHours(-1);
+        Assert.Empty(engine.Evaluate(Input(3700), back));
+        Assert.Contains(engine.Evaluate(Input(3700), back.AddSeconds(1)), e => e.Code == "CELL_OV_2");
     }
 
     [Fact]

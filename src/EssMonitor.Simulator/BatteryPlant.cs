@@ -23,6 +23,9 @@ public enum FaultScenario
     /// <summary>BMS 停发 CAN 报文（连接还在，但没有数据）。</summary>
     BmsSilent,
 
+    /// <summary>BMS 只停发极值和告警报文，状态报文照常：看起来在线，但保护要用的数据不再更新。</summary>
+    BmsPartial,
+
     /// <summary>PCS 报故障并停机。</summary>
     PcsFault,
 }

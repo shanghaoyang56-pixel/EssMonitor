@@ -40,6 +40,29 @@ public sealed record StationSettings
     public IReadOnlyList<TariffSegment> Tariff { get; init; } = TariffPlan.Default.Segments;
     public IReadOnlyList<ScheduleSegment> Schedule { get; init; } = PowerSchedule.Default.Segments;
 
+    /// <summary>检查各项设置；没有问题返回 null。保存和连接前都要通过，否则一个写错的阈值就可能让保护失效。</summary>
+    public string? Validate()
+    {
+        var t = Thresholds;
+        double[] numbers =
+        [
+            t.CellHighWarningMv, t.CellHighCriticalMv, t.CellLowWarningMv, t.CellLowCriticalMv, t.CellSpreadWarningMv, t.CellSpreadCriticalMv,
+            t.TemperatureHighWarning, t.TemperatureHighCritical, t.TemperatureLowWarning, t.TemperatureSpreadWarning,
+            t.SocLowWarning, t.InsulationWarningKohm, t.InsulationCriticalKohm, t.CurrentCritical, MinSoc, MaxSoc,
+        ];
+        return !numbers.All(double.IsFinite) ? "告警阈值和 SOC 范围必须是有效数字" // NaN 和任何数比较都是 false，对应的保护永远不会触发
+            : CanPort is < 1 or > 65535 || PcsPort is < 1 or > 65535 ? "CAN 或 PCS 端口应在 1–65535 之间"
+            : WatchdogSeconds is < 0 or > 600 ? "看门狗时限应在 0–600 秒之间"
+            : Mqtt.StationId.Length == 0 || Mqtt.StationId.IndexOfAny(['/', '+', '#', ' ']) >= 0 ? "MQTT 站号不能为空，也不能包含 / + # 和空格"
+            : Mqtt.Port is < 1 or > 65535 || Mqtt.IntervalSeconds < 1 ? "MQTT 端口或上报间隔不正确"
+            : RetentionDays < 0 ? "保留天数不能为负"
+            : MinSoc is < 0 or > 100 || MaxSoc is < 0 or > 100 || MinSoc + 5 > MaxSoc ? "SOC 上限至少要比下限高 5%，且都在 0–100 之间"
+            : t.CellHighWarningMv > t.CellHighCriticalMv || t.CellSpreadWarningMv > t.CellSpreadCriticalMv ||
+              t.TemperatureHighWarning > t.TemperatureHighCritical ? "过压、压差、高温的一级阈值不能高于二级"
+            : t.CellLowWarningMv < t.CellLowCriticalMv || t.InsulationWarningKohm < t.InsulationCriticalKohm ? "欠压、绝缘的一级阈值不能低于二级"
+            : null;
+    }
+
     public EssStation CreateStation(ILoggerFactory loggers, out ICanBus bus)
     {
         var dbc = DbcFile.Length > 0 ? BmsProtocol.LoadExternal(DbcFile) : null;
