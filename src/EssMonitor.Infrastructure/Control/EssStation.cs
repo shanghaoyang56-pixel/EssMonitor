@@ -26,7 +26,7 @@ public enum ControlMode
     Schedule,
 }
 
-/// <summary>界面一次刷新需要的全部状态。</summary>
+/// <summary>界面一次刷新需要的全部状态。ShutdownIncomplete 表示停机有步骤没完成，设备可能还在运行。</summary>
 public sealed record StationView(
     StationState State,
     BmsSnapshot? Bms,
@@ -37,7 +37,8 @@ public sealed record StationView(
     double DispatchedKw,
     string? LimitReason,
     IReadOnlyList<AlarmEvent> ActiveAlarms,
-    CanStatistics Can);
+    CanStatistics Can,
+    bool ShutdownIncomplete);
 
 /// <summary>
 /// 储能站控制核心：启停状态机、功率调度、保护联锁。
@@ -50,6 +51,7 @@ public sealed record StationView(
 public sealed class EssStation : IAsyncDisposable
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan ShutdownRetryInterval = TimeSpan.FromSeconds(5);
     private const double SafeOpenCurrent = 5;
 
     private readonly ICanBus _bus;
@@ -76,6 +78,9 @@ public sealed class EssStation : IAsyncDisposable
     private bool _bmsSeen;
     private bool _pcsSeen;
     private bool _adoptChecked;
+    private bool _protectionTripped;
+    private bool _shutdownIncomplete;
+    private long _lastShutdown;
 
     public EssStation(ICanBus bus, PcsClient pcs, AlarmEngine alarms, ILogger logger, TimeProvider? time = null, DbcDatabase? dbc = null)
     {
@@ -96,6 +101,9 @@ public sealed class EssStation : IAsyncDisposable
 
     /// <summary>PCS 看门狗时限，启动时写给 PCS。</summary>
     public TimeSpan Watchdog { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>启停每一步等待设备响应的时限。</summary>
+    public TimeSpan StepTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>多久记录一次全部电芯电压。</summary>
     public TimeSpan CellSampleInterval { get; set; } = TimeSpan.FromSeconds(30);
@@ -133,7 +141,7 @@ public sealed class EssStation : IAsyncDisposable
         lock (_lock)
         {
             return new StationView(_state, bmsOnline && bms.IsComplete ? bms : null, pcsOnline ? _pcs.GetSnapshot() : null,
-                bmsOnline, pcsOnline, _requested, _dispatched, _limitReason, Alarms.Active, _bms.GetStatistics());
+                bmsOnline, pcsOnline, _requested, _dispatched, _limitReason, Alarms.Active, _bms.GetStatistics(), _shutdownIncomplete);
         }
     }
 
@@ -194,7 +202,7 @@ public sealed class EssStation : IAsyncDisposable
             var reason = ex is OperationCanceledException ? "启动过程中触发保护" : ex.Message;
             Log("启动", $"失败：{reason}");
             var clean = await ShutdownAsync();
-            SetState(ex is OperationCanceledException || !clean ? StationState.Fault : StationState.Stopped);
+            SetState(startCts.IsCancellationRequested || !clean ? StationState.Fault : StationState.Stopped);
             return reason;
         }
         finally
@@ -211,7 +219,7 @@ public sealed class EssStation : IAsyncDisposable
     /// <summary>正常停机。成功返回 null，否则返回失败原因。</summary>
     public Task<string?> StopAsync() => StopCoreAsync("停机", StationState.Stopped);
 
-    /// <summary>故障复位：清 BMS、PCS 故障；二级告警全部消失后才解除锁定。</summary>
+    /// <summary>故障复位：清 BMS、PCS 故障；二级告警全部消失、并且设备确实停下后才解除锁定。</summary>
     public async Task<string?> ResetFaultAsync()
     {
         await _sequence.WaitAsync(_cts.Token);
@@ -238,9 +246,19 @@ public sealed class EssStation : IAsyncDisposable
                 return $"告警仍存在：{remaining}";
             }
 
-            if (State == StationState.Fault)
+            if (ShutdownIncomplete && !await ShutdownAsync())
             {
-                SetState(StationState.Stopped);
+                Log("故障复位", "失败，设备没有完全停下");
+                return "设备没有完全停下，请检查现场设备";
+            }
+
+            lock (_lock)
+            {
+                _protectionTripped = false;
+                if (_state == StationState.Fault)
+                {
+                    _state = StationState.Stopped;
+                }
             }
 
             Log("故障复位", "成功");
@@ -283,6 +301,12 @@ public sealed class EssStation : IAsyncDisposable
         await _pcs.DisposeAsync();
     }
 
+    /// <summary>上次停机有步骤失败，设备可能还在运行或没有分闸。</summary>
+    private bool ShutdownIncomplete
+    {
+        get { lock (_lock) { return _shutdownIncomplete; } }
+    }
+
     private string? Precheck()
     {
         lock (_lock)
@@ -311,9 +335,17 @@ public sealed class EssStation : IAsyncDisposable
 
             SetState(StationState.Stopping);
             var clean = await ShutdownAsync();
-            SetState(clean ? finalState : StationState.Fault);
-            Log(action, clean ? "成功" : "未完全执行，请人工检查");
-            return clean ? null : "停机没有完全执行，请检查现场设备";
+            bool tripped;
+            lock (_lock)
+            {
+                // 正常停机途中出现二级告警，同样要锁定。
+                tripped = _protectionTripped && finalState != StationState.Fault;
+                _state = clean && !tripped ? finalState : StationState.Fault;
+            }
+
+            var problem = !clean ? "停机没有完全执行，请检查现场设备" : tripped ? "设备已停机，但停机过程中触发了保护，已锁定" : null;
+            Log(action, problem ?? "成功");
+            return problem;
         }
         finally
         {
@@ -373,6 +405,11 @@ public sealed class EssStation : IAsyncDisposable
 
             await WaitAsync(() => !_bms.GetSnapshot().ContactorClosed, "等待接触器断开超时", ct);
         });
+        lock (_lock)
+        {
+            (_shutdownIncomplete, _lastShutdown) = (!clean, _time.GetTimestamp());
+        }
+
         return clean;
     }
 
@@ -402,7 +439,13 @@ public sealed class EssStation : IAsyncDisposable
     private void Tick()
     {
         var now = _time.GetUtcNow();
-        _pcs.Beat();
+
+        // 停机没做完时不再喂看门狗：万一停机命令一直送不到，PCS 会自己停下来。
+        if (State != StationState.Fault || !ShutdownIncomplete)
+        {
+            _pcs.Beat();
+        }
+
         _bms.CheckTimeout();
         var bms = _bms.IsOnline && _bms.GetSnapshot() is { IsComplete: true } snapshot ? snapshot : null;
         var pcs = _pcs.IsOnline ? _pcs.GetSnapshot() : null;
@@ -411,7 +454,7 @@ public sealed class EssStation : IAsyncDisposable
 
         // 首次连上之前不报离线。
         var input = new AlarmInput(bms, pcs, _bms.IsOnline || !_bmsSeen, _pcs.IsOnline || !_pcsSeen,
-            State == StationState.Running);
+            State == StationState.Running, _bms.MissingMessages);
         foreach (var alarm in Alarms.Evaluate(input, now))
         {
             AlarmRaised?.Invoke(alarm);
@@ -419,6 +462,7 @@ public sealed class EssStation : IAsyncDisposable
 
         AdoptRunningDevice(bms, pcs);
         TriggerProtection();
+        CompleteShutdownWhenPossible(bms, pcs);
 
         // 不在主循环里等待下发结果：PCS 卡住时，告警判定和保护不能跟着停。
         if (State == StationState.Running && bms is not null && _dispatchTask.IsCompleted)
@@ -426,7 +470,7 @@ public sealed class EssStation : IAsyncDisposable
             _dispatchTask = Task.Run(() => DispatchAsync(bms, now));
         }
 
-        if (bms is not null && now - _lastSample >= TimeSpan.FromSeconds(1))
+        if (bms is not null && IsDue(_lastSample, now, TimeSpan.FromSeconds(1)))
         {
             _lastSample = now;
             SampleProduced?.Invoke(new EssSample(now, bms.Voltage, bms.Current, bms.Soc, bms.PowerKw, pcs?.ActivePowerKw ?? 0,
@@ -434,12 +478,15 @@ public sealed class EssStation : IAsyncDisposable
                 pcs?.ChargedKwh ?? 0, pcs?.DischargedKwh ?? 0));
         }
 
-        if (bms is not null && now - _lastCellSample >= CellSampleInterval && bms.CellsMv.All(c => c > 0))
+        if (bms is not null && IsDue(_lastCellSample, now, CellSampleInterval) && bms.CellsMv.All(c => c > 0))
         {
             _lastCellSample = now;
             CellSampleProduced?.Invoke(new CellSample(now, bms.CellsMv));
         }
     }
+
+    /// <summary>距上次是否已满 interval。时间比上次还早说明系统时钟被回拨，直接算到期，否则要停采很久。</summary>
+    private static bool IsDue(DateTimeOffset last, DateTimeOffset now, TimeSpan interval) => now < last || now - last >= interval;
 
     /// <summary>上位机重启时设备可能还在运行：接管并沿用原来的功率设定，而不是让它突然停机。</summary>
     private void AdoptRunningDevice(BmsSnapshot? bms, PcsSnapshot? pcs)
@@ -479,9 +526,15 @@ public sealed class EssStation : IAsyncDisposable
                 return;
             }
 
-            if (_state != StationState.Running)
+            if (_state is not (StationState.Running or StationState.Stopping))
             {
                 return;
+            }
+
+            _protectionTripped = true;
+            if (_state == StationState.Stopping)
+            {
+                return; // 已经在停机，停完后锁定
             }
 
             _state = StationState.Stopping;
@@ -491,12 +544,51 @@ public sealed class EssStation : IAsyncDisposable
         _protection = Task.Run(() => StopCoreAsync("保护停机", StationState.Fault));
     }
 
+    /// <summary>
+    /// 停机时通信中断，命令可能没送到，设备还在运行或没有分闸。通信恢复后自动补完剩下的步骤，不等人来复位。
+    /// 只在有事可做时重试：PCS 还在运行，或接触器闭合而电流已经降下来。
+    /// </summary>
+    private void CompleteShutdownWhenPossible(BmsSnapshot? bms, PcsSnapshot? pcs)
+    {
+        lock (_lock)
+        {
+            if (_state != StationState.Fault || !_shutdownIncomplete || !_protection.IsCompleted ||
+                _time.GetElapsedTime(_lastShutdown) < ShutdownRetryInterval)
+            {
+                return;
+            }
+        }
+
+        if (pcs?.RunState == PcsRunState.Running ||
+            (bms is { ContactorClosed: true } && Math.Abs(bms.Current) < SafeOpenCurrent))
+        {
+            _protection = Task.Run(RetryShutdownAsync);
+        }
+    }
+
+    private async Task RetryShutdownAsync()
+    {
+        await _sequence.WaitAsync(_cts.Token);
+        try
+        {
+            if (State == StationState.Fault && ShutdownIncomplete && await ShutdownAsync())
+            {
+                Log("补停机", "通信恢复后已完成停机");
+            }
+        }
+        finally
+        {
+            _sequence.Release();
+        }
+    }
+
     private async Task DispatchAsync(BmsSnapshot bms, DateTimeOffset now)
     {
         var requested = Mode == ControlMode.Schedule
             ? Schedule.PowerAt(_time.GetLocalNow().TimeOfDay)
             : ManualPowerKw;
         var limit = Limiter.Limit(requested, bms);
+        requested = double.IsFinite(requested) ? requested : 0;
 
         double previous;
         lock (_lock)
@@ -511,7 +603,7 @@ public sealed class EssStation : IAsyncDisposable
         }
 
         // 有变化立即下发；没变化也每 5 秒重写一次，防止 PCS 重启后丢失设定。
-        if (Math.Abs(limit.PowerKw - previous) < 0.05 && now - _lastWrite < TimeSpan.FromSeconds(5))
+        if (Math.Abs(limit.PowerKw - previous) < 0.05 && !IsDue(_lastWrite, now, TimeSpan.FromSeconds(5)))
         {
             return;
         }
@@ -540,15 +632,19 @@ public sealed class EssStation : IAsyncDisposable
         {
             _logger.LogWarning("下发功率失败：{Message}", ex.Message);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "下发功率异常");
+        }
         finally
         {
             _sequence.Release();
         }
     }
 
-    private static async Task WaitAsync(Func<bool> condition, string timeoutMessage, CancellationToken ct, double seconds = 5)
+    private async Task WaitAsync(Func<bool> condition, string timeoutMessage, CancellationToken ct)
     {
-        var deadline = Environment.TickCount64 + (long)(seconds * 1000);
+        var deadline = Environment.TickCount64 + (long)StepTimeout.TotalMilliseconds;
         while (!condition())
         {
             if (Environment.TickCount64 > deadline)

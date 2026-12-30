@@ -26,8 +26,9 @@ public sealed record AlarmThresholds
     public double CurrentCritical { get; init; } = 155;
 }
 
-/// <summary>告警判定的输入。Bms / Pcs 为 null 表示当前没有可信数据，数值类规则保持原状态。ShouldRun 表示控制状态为运行中，PCS 理应在运行。</summary>
-public sealed record AlarmInput(BmsSnapshot? Bms, PcsSnapshot? Pcs, bool BmsOnline, bool PcsOnline, bool ShouldRun = false);
+/// <summary>告警判定的输入。Bms / Pcs 为 null 表示当前没有可信数据，数值类规则保持原状态。ShouldRun 表示控制状态为运行中，PCS 理应在运行。BmsMissing 是 BMS 在线但没有按时收到的报文，正常为 null。</summary>
+public sealed record AlarmInput(BmsSnapshot? Bms, PcsSnapshot? Pcs, bool BmsOnline, bool PcsOnline, bool ShouldRun = false,
+    string? BmsMissing = null);
 
 /// <summary>
 /// 告警引擎：每条规则是一个边沿触发的状态机。
@@ -38,6 +39,7 @@ public sealed class AlarmEngine
 {
     public const string BmsOfflineCode = "BMS_OFFLINE";
     public const string PcsOfflineCode = "PCS_OFFLINE";
+    public const string BmsDataCode = "BMS_DATA";
 
     private readonly object _lock = new();
     private readonly List<Rule> _rules;
@@ -79,6 +81,8 @@ public sealed class AlarmEngine
                 (i, _) => !i.ShouldRun || i.Pcs is { RunState: PcsRunState.Running },
                 i => i.Pcs!.FaultCode == PcsRegisterMap.WatchdogFaultCode ? "PCS 看门狗超时，已自行停机" : "PCS 意外停机"),
             new Rule(BmsOfflineCode, AlarmLevel.Critical, TimeSpan.Zero, (i, _) => !i.BmsOnline, (i, _) => i.BmsOnline, _ => "BMS 通信中断"),
+            new Rule(BmsDataCode, AlarmLevel.Critical, TimeSpan.Zero, (i, _) => i.BmsMissing is not null, (i, _) => i.Bms is not null,
+                i => $"BMS 数据不完整，收不到 {i.BmsMissing}"),
             new Rule(PcsOfflineCode, AlarmLevel.Critical, TimeSpan.Zero, (i, _) => !i.PcsOnline, (i, _) => i.PcsOnline, _ => "PCS 通信中断"),
         ];
     }
@@ -168,7 +172,11 @@ public sealed class AlarmEngine
                     return null;
             }
 
-            _since ??= now;
+            if (_since is null || now < _since)
+            {
+                _since = now; // 系统时钟被回拨时重新计时，否则要等时钟追上来才会告警
+            }
+
             if (now - _since < delay)
             {
                 return null;

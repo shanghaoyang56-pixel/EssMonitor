@@ -22,6 +22,11 @@ public sealed class PowerLimiter
 
     public PowerLimit Limit(double requestedKw, BmsSnapshot bms)
     {
+        if (!double.IsFinite(requestedKw))
+        {
+            return new PowerLimit(0, "功率设定不是有效数字");
+        }
+
         _dischargeBlocked = bms.Soc <= MinSoc || (_dischargeBlocked && bms.Soc < MinSoc + SocHysteresis);
         _chargeBlocked = bms.Soc >= MaxSoc || (_chargeBlocked && bms.Soc > MaxSoc - SocHysteresis);
 
@@ -85,7 +90,7 @@ public sealed record PowerSchedule(IReadOnlyList<ScheduleSegment> Segments)
                 return $"时段无效：{s}";
             }
 
-            if (Math.Abs(s.PowerKw) > PackLayout.RatedPowerKw)
+            if (!(Math.Abs(s.PowerKw) <= PackLayout.RatedPowerKw)) // 写成取反，NaN 也算超限
             {
                 return $"功率超过额定 {PackLayout.RatedPowerKw} kW：{s}";
             }

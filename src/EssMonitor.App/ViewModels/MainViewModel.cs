@@ -212,7 +212,9 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (value == StationState.Fault)
         {
-            Message = "已停机并锁定。排除故障后点“故障复位”";
+            Message = _station?.GetView().ShutdownIncomplete == true
+                ? "已锁定，但停机没有完成，设备可能仍在运行，请检查现场。通信恢复后会自动补完停机"
+                : "已停机并锁定。排除故障后点“故障复位”";
         }
     }
 
@@ -237,6 +239,12 @@ public sealed partial class MainViewModel : ObservableObject
     private void Connect()
     {
         var settings = Settings.Build() with { Schedule = Schedule.Current.Segments };
+        if ((settings.Validate() ?? Schedule.Current.Validate()) is { } problem)
+        {
+            Message = $"设置有误，不能连接：{problem}";
+            return;
+        }
+
         EssStation station;
         ICanBus bus;
         try
@@ -314,7 +322,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void ApplyPower()
     {
         if (!double.TryParse(PowerInput, NumberStyles.Float, CultureInfo.InvariantCulture, out var kw) ||
-            Math.Abs(kw) > PackLayout.RatedPowerKw)
+            !(Math.Abs(kw) <= PackLayout.RatedPowerKw)) // 写成取反，输入 NaN 也会被拒绝
         {
             Message = $"功率应为 -{PackLayout.RatedPowerKw} 到 {PackLayout.RatedPowerKw} 之间的数字";
             return;

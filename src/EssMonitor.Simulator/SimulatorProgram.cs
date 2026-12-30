@@ -16,7 +16,7 @@ public static class SimulatorProgram
           --soc <0-100>       初始 SOC，默认 60
           --speed <倍数>      SOC 变化加速倍数，默认 1，演示可用 60
           --corrupt <0-1>     CAN 报文损坏概率
-          --fault <场景>      cell-ov | imbalance | over-temp | insulation | bms-silent | pcs-fault
+          --fault <场景>      cell-ov | imbalance | over-temp | insulation | bms-silent | bms-partial | pcs-fault
           --fault-after <秒>  多少秒后触发故障，默认 20
         """;
 
@@ -96,6 +96,7 @@ public static class SimulatorProgram
                         "over-temp" => FaultScenario.OverTemperature,
                         "insulation" => FaultScenario.Insulation,
                         "bms-silent" => FaultScenario.BmsSilent,
+                        "bms-partial" => FaultScenario.BmsPartial,
                         "pcs-fault" => FaultScenario.PcsFault,
                         _ => throw new ArgumentException($"未知故障场景 {value}"),
                     },

@@ -198,6 +198,18 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public void SettingsThatWouldDisableProtectionAreRejected()
+    {
+        var ok = new StationSettings();
+        Assert.Null(ok.Validate());
+        Assert.Contains("有效数字", (ok with { Thresholds = ok.Thresholds with { CellHighCriticalMv = double.NaN } }).Validate());
+        Assert.Contains("有效数字", (ok with { MinSoc = double.NaN }).Validate());
+        Assert.Contains("不能高于二级", (ok with { Thresholds = ok.Thresholds with { TemperatureHighWarning = 60 } }).Validate());
+        Assert.Contains("端口", (ok with { PcsPort = 0 }).Validate());
+        Assert.Contains("SOC", (ok with { MinSoc = 93 }).Validate());
+    }
+
+    [Fact]
     public void SettingsRoundTripAndSurviveCorruption()
     {
         var path = Path.Combine(_dir, "settings.json");
