@@ -28,6 +28,9 @@ public enum FaultScenario
 
     /// <summary>PCS 报故障并停机。</summary>
     PcsFault,
+
+    /// <summary>厂区负荷突然降到原来的 20%，考验防逆流。不是设备故障。</summary>
+    LoadDrop,
 }
 
 /// <summary>

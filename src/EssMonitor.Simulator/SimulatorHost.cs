@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using EssMonitor.Protocol.Bms;
 using EssMonitor.Protocol.Can;
+using EssMonitor.Protocol.Meter;
 using EssMonitor.Protocol.Pcs;
 using NModbus;
 
@@ -18,6 +19,12 @@ public sealed record SimulatorOptions
     public int BaudRate { get; init; } = 115200;
 
     public int ModbusPort { get; init; } = 5020;
+
+    /// <summary>并网点电表的 Modbus TCP 端口。</summary>
+    public int MeterPort { get; init; } = 5021;
+
+    /// <summary>厂区负荷。</summary>
+    public double LoadKw { get; init; } = 120;
 
     /// <summary>内置 MQTT 服务器端口，不填则不启动。</summary>
     public int? MqttPort { get; init; }
@@ -38,7 +45,7 @@ public sealed record SimulatorOptions
     public double FaultAfterSeconds { get; init; } = 20;
 }
 
-/// <summary>把物理模型、BMS（CAN）和 PCS（Modbus TCP）组装起来。命令行程序和集成测试共用。</summary>
+/// <summary>把物理模型、BMS（CAN）、PCS 和并网点电表（Modbus TCP）组装起来。命令行程序和集成测试共用。</summary>
 public sealed class SimulatorHost : IAsyncDisposable
 {
     private readonly SimulatorOptions _options;
@@ -46,6 +53,7 @@ public sealed class SimulatorHost : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly TcpListener? _canListener;
     private readonly TcpListener _modbusListener;
+    private readonly TcpListener _meterListener;
     private readonly List<Task> _tasks = [];
 
     public SimulatorHost(SimulatorOptions options, Action<string>? log = null)
@@ -55,13 +63,19 @@ public sealed class SimulatorHost : IAsyncDisposable
         Plant = new BatteryPlant(options.InitialSoc);
         _canListener = options.SerialPort is null ? new TcpListener(IPAddress.Any, options.CanPort) : null;
         _modbusListener = new TcpListener(IPAddress.Any, options.ModbusPort);
+        _meterListener = new TcpListener(IPAddress.Any, options.MeterPort);
+        Site = new GridSite(options.LoadKw);
     }
 
     public BatteryPlant Plant { get; }
 
+    public GridSite Site { get; }
+
     public int CanPort => ((IPEndPoint)_canListener!.LocalEndpoint).Port;
 
     public int ModbusPort => ((IPEndPoint)_modbusListener.LocalEndpoint).Port;
+
+    public int MeterPort => ((IPEndPoint)_meterListener.LocalEndpoint).Port;
 
     public Task<Task> Completion => Task.WhenAny(_tasks);
 
@@ -81,7 +95,10 @@ public sealed class SimulatorHost : IAsyncDisposable
 
         _modbusListener.Start();
         _log($"PCS：Modbus TCP，端口 {ModbusPort}，从站地址 {PcsRegisterMap.UnitId}");
+        _meterListener.Start();
+        _log($"并网点电表：Modbus TCP，端口 {MeterPort}，从站地址 {MeterRegisterMap.UnitId}，负荷 {_options.LoadKw} kW");
         _tasks.Add(PlantLoopAsync(_cts.Token));
+        _tasks.Add(MeterLoopAsync(_cts.Token));
         _tasks.Add(ModbusLoopAsync(_cts.Token));
     }
 
@@ -90,6 +107,7 @@ public sealed class SimulatorHost : IAsyncDisposable
         await _cts.CancelAsync();
         _canListener?.Stop();
         _modbusListener.Stop();
+        _meterListener.Stop();
         try
         {
             await Task.WhenAll(_tasks);
@@ -111,13 +129,38 @@ public sealed class SimulatorHost : IAsyncDisposable
         while (await timer.WaitForNextTickAsync(ct))
         {
             Plant.Step(step, _options.Speed);
+            Site.Step(step, _options.Speed, Plant.GetPcs().ActivePowerKw);
             elapsed += step;
             if (faultPending && elapsed >= _options.FaultAfterSeconds)
             {
                 faultPending = false;
                 _log($"注入故障：{_options.Fault}");
-                Plant.Inject(_options.Fault);
+                if (_options.Fault == FaultScenario.LoadDrop)
+                {
+                    Site.LoadKw *= 0.2;
+                }
+                else
+                {
+                    Plant.Inject(_options.Fault);
+                }
             }
+        }
+    }
+
+    /// <summary>并网点电表：100 ms 刷新一次读数。</summary>
+    private async Task MeterLoopAsync(CancellationToken ct)
+    {
+        var factory = new ModbusFactory();
+        using var network = factory.CreateSlaveNetwork(_meterListener);
+        var slave = factory.CreateSlave(MeterRegisterMap.UnitId);
+        network.AddSlave(slave);
+        slave.DataStore.HoldingRegisters.WritePoints(MeterRegisterMap.Start, MeterRegisterMap.Encode(Site.GetMeter()));
+        _ = network.ListenAsync().ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // 原因见 ModbusLoopAsync
+
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            slave.DataStore.HoldingRegisters.WritePoints(MeterRegisterMap.Start, MeterRegisterMap.Encode(Site.GetMeter()));
         }
     }
 

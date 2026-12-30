@@ -71,7 +71,20 @@
                             </Style>
                         </Ellipse.Style>
                     </Ellipse>
-                    <TextBlock Text="PCS (Modbus)" Foreground="White" VerticalAlignment="Center" Margin="0,0,24,0" />
+                    <TextBlock Text="PCS (Modbus)" Foreground="White" VerticalAlignment="Center" Margin="0,0,18,0" />
+                    <StackPanel Orientation="Horizontal" Visibility="{Binding HasMeter, Converter={StaticResource BoolToVisibility}}">
+                        <Ellipse>
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse" BasedOn="{StaticResource Lamp}">
+                                    <Setter Property="Fill" Value="#6B7785" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding MeterOnline}" Value="True"><Setter Property="Fill" Value="#3CCB7F" /></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="电表 (Modbus)" Foreground="White" VerticalAlignment="Center" Margin="0,0,18,0" />
+                    </StackPanel>
 
                     <Border CornerRadius="10" Padding="12,3" VerticalAlignment="Center">
                         <Border.Style>
@@ -149,6 +162,10 @@
                                     <TextBlock Text="{Binding DetailText}" TextWrapping="Wrap" LineHeight="21" />
                                     <TextBlock Text="电网" Style="{StaticResource CardTitle}" Margin="0,10,0,2" />
                                     <TextBlock Text="{Binding GridText}" />
+                                    <StackPanel Visibility="{Binding HasMeter, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="并网点" Style="{StaticResource CardTitle}" Margin="0,10,0,2" />
+                                        <TextBlock Text="{Binding MeterText}" TextWrapping="Wrap" LineHeight="21" />
+                                    </StackPanel>
                                     <TextBlock Text="累计电量" Style="{StaticResource CardTitle}" Margin="0,10,0,2" />
                                     <TextBlock Text="{Binding EnergyText}" />
                                 </StackPanel>
@@ -571,6 +588,22 @@
                                             <Button Content="选择文件" Command="{Binding BrowseDbcCommand}" />
                                             <Button Content="恢复内置" Command="{Binding ResetDbcCommand}" />
                                         </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="并网点电表（Modbus TCP）" Style="{StaticResource SectionTitle}" />
+                                        <CheckBox Content="已接电表，按负荷限制充放电功率" IsChecked="{Binding MeterEnabled}" Margin="0,0,0,6" />
+                                        <Grid IsEnabled="{Binding MeterEnabled}">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                            <TextBlock Text="主机" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding MeterHost}" Margin="0,2" />
+                                            <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding MeterPort}" Margin="0,2" />
+                                            <TextBlock Grid.Row="2" Text="从站地址" VerticalAlignment="Center" /><TextBox Grid.Row="2" Grid.Column="1" Text="{Binding MeterUnitId}" Margin="0,2" />
+                                            <CheckBox Grid.Row="3" Grid.Column="1" Content="防逆流（不向电网倒送）" IsChecked="{Binding PreventExport}" Margin="0,6" />
+                                            <TextBlock Grid.Row="4" Text="需量上限 kW" VerticalAlignment="Center" /><TextBox Grid.Row="4" Grid.Column="1" Text="{Binding DemandLimitKw}" Margin="0,2" ToolTip="充电时从电网取电的总功率不超过它，0 为不限制" />
+                                            <TextBlock Grid.Row="5" Text="安全余量 kW" VerticalAlignment="Center" /><TextBox Grid.Row="5" Grid.Column="1" Text="{Binding GridMarginKw}" Margin="0,2" ToolTip="与限值保持的距离，用来吸收负荷波动、测量误差和 PCS 损耗" />
+                                        </Grid>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource Card}">

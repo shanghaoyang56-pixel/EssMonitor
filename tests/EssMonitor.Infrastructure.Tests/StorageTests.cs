@@ -32,9 +32,9 @@ public sealed class StorageTests : IDisposable
         await repo.InitializeAsync();
         var alarm = new AlarmEvent(T0, "CELL_OV_2", AlarmLevel.Critical, "单体过压", Recovered: true);
         var operation = new OperationLog(T0, "启动", "成功");
-        await repo.WriteAsync([Sample(0), Sample(1), Sample(100)], [alarm], [operation]);
+        await repo.WriteAsync([Sample(0), Sample(1) with { MeterKw = -3.5 }, Sample(100)], [alarm], [operation]);
 
-        Assert.Equal([Sample(0), Sample(1)], await repo.QuerySamplesAsync(T0, T0.AddSeconds(50)));
+        Assert.Equal([Sample(0), Sample(1) with { MeterKw = -3.5 }], await repo.QuerySamplesAsync(T0, T0.AddSeconds(50)));
         Assert.Equal(alarm, Assert.Single(await repo.QueryAlarmsAsync(T0, T0.AddSeconds(1))));
         Assert.Equal(operation, Assert.Single(await repo.QueryOperationsAsync(T0, T0.AddSeconds(1))));
     }
@@ -183,13 +183,15 @@ public sealed class StorageTests : IDisposable
         try
         {
             var path = Path.Combine(_dir, "a.csv");
-            await CsvExporter.ExportAsync([Sample(0)], path);
+            await CsvExporter.ExportAsync([Sample(0), Sample(1) with { MeterKw = -3.5 }], path);
 
             var bytes = await File.ReadAllBytesAsync(path);
             Assert.Equal(Encoding.UTF8.GetPreamble(), bytes[..3]);
             var lines = await File.ReadAllLinesAsync(path);
             Assert.Equal(lines[0].Split(',').Length, lines[1].Split(',').Length);
             Assert.Contains(",790.5,-45.6,", lines[1]);
+            Assert.EndsWith("Running,", lines[1]); // 没接电表时留空，不写 0
+            Assert.EndsWith("Running,-3.5", lines[2]);
         }
         finally
         {

@@ -3,8 +3,8 @@ using System.Net.Sockets;
 
 namespace EssMonitor.Infrastructure.Tests;
 
-/// <summary>放在上位机和模拟 PCS 之间的 TCP 转发，用来制造网络中断和写失败，设备本身不受影响。</summary>
-public sealed class PcsRelay : IAsyncDisposable
+/// <summary>放在上位机和模拟设备（PCS 或电表）之间的 TCP 转发，用来制造网络中断和写失败，设备本身不受影响。</summary>
+public sealed class ModbusRelay : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _cts = new();
@@ -13,7 +13,7 @@ public sealed class PcsRelay : IAsyncDisposable
     private volatile TcpClient? _current;
     private volatile bool _cut;
 
-    public PcsRelay(int targetPort)
+    public ModbusRelay(int targetPort)
     {
         _targetPort = targetPort;
         _listener.Start();

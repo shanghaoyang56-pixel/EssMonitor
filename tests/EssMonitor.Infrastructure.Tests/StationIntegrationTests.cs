@@ -44,7 +44,7 @@ public sealed class StationIntegrationTests : IAsyncLifetime
     private async Task ConnectAsync(SimulatorOptions? options = null, StationSettings? settings = null)
     {
         _settings = settings ?? new StationSettings();
-        _simulator = new SimulatorHost((options ?? new SimulatorOptions()) with { CanPort = 0, ModbusPort = 0 });
+        _simulator = new SimulatorHost((options ?? new SimulatorOptions()) with { CanPort = 0, ModbusPort = 0, MeterPort = 0 });
         _simulator.Start();
         _station = CreateStation(_simulator.CanPort, _simulator.ModbusPort);
         await WaitAsync(() => Station.GetView() is { Bms: not null, Pcs: not null }, "上线");
@@ -368,7 +368,7 @@ public sealed class StationIntegrationTests : IAsyncLifetime
         await _simulator.DisposeAsync();
         await WaitAsync(() => Station.GetView() is { BmsOnline: false, PcsOnline: false }, "离线");
 
-        _simulator = new SimulatorHost(new SimulatorOptions { CanPort = can, ModbusPort = modbus });
+        _simulator = new SimulatorHost(new SimulatorOptions { CanPort = can, ModbusPort = modbus, MeterPort = 0 });
         _simulator.Start();
         await WaitAsync(() => Station.GetView() is { Bms: not null, Pcs: not null }, "重连", 30);
         await WaitAsync(() => Station.Alarms.Active.Count == 0, "告警恢复");

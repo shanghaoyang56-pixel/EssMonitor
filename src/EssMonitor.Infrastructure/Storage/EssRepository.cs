@@ -17,7 +17,7 @@ public sealed class EssRepository
             time INTEGER NOT NULL, voltage REAL NOT NULL, current REAL NOT NULL, soc REAL NOT NULL,
             battery_kw REAL NOT NULL, grid_kw REAL NOT NULL, max_cell INTEGER NOT NULL, min_cell INTEGER NOT NULL,
             max_temp REAL NOT NULL, min_temp REAL NOT NULL, state TEXT NOT NULL,
-            charged REAL NOT NULL DEFAULT 0, discharged REAL NOT NULL DEFAULT 0
+            charged REAL NOT NULL DEFAULT 0, discharged REAL NOT NULL DEFAULT 0, meter_kw REAL
         );
         CREATE INDEX IF NOT EXISTS ix_sample_time ON sample (time);
         CREATE TABLE IF NOT EXISTS cell_sample (time INTEGER PRIMARY KEY, cells BLOB NOT NULL);
@@ -45,11 +45,16 @@ public sealed class EssRepository
         await using var db = await OpenAsync();
         await db.ExecuteAsync(Schema);
 
-        // 旧版本建的表没有电量列，补上；已有数据的电量记为 0，报表会跳过。
+        // 旧版本建的表没有电量和并网点功率列，补上；已有数据的电量记为 0，报表会跳过。
         var columns = (await db.QueryAsync<string>("SELECT name FROM pragma_table_info('sample')")).ToHashSet();
         foreach (var column in new[] { "charged", "discharged" }.Where(c => !columns.Contains(c)))
         {
             await db.ExecuteAsync($"ALTER TABLE sample ADD COLUMN {column} REAL NOT NULL DEFAULT 0");
+        }
+
+        if (!columns.Contains("meter_kw"))
+        {
+            await db.ExecuteAsync("ALTER TABLE sample ADD COLUMN meter_kw REAL");
         }
     }
 
@@ -62,14 +67,14 @@ public sealed class EssRepository
         await db.ExecuteAsync(
             """
             INSERT INTO sample
-            (time, voltage, current, soc, battery_kw, grid_kw, max_cell, min_cell, max_temp, min_temp, state, charged, discharged) VALUES
+            (time, voltage, current, soc, battery_kw, grid_kw, max_cell, min_cell, max_temp, min_temp, state, charged, discharged, meter_kw) VALUES
             (@Time, @Voltage, @Current, @Soc, @BatteryPowerKw, @GridPowerKw, @MaxCellMv, @MinCellMv, @MaxTemperature, @MinTemperature, @State,
-             @ChargedKwh, @DischargedKwh)
+             @ChargedKwh, @DischargedKwh, @MeterKw)
             """,
             samples.Select(s => new
             {
                 Time = s.Time.ToUnixTimeMilliseconds(), s.Voltage, s.Current, s.Soc, s.BatteryPowerKw, s.GridPowerKw,
-                s.MaxCellMv, s.MinCellMv, s.MaxTemperature, s.MinTemperature, s.State, s.ChargedKwh, s.DischargedKwh,
+                s.MaxCellMv, s.MinCellMv, s.MaxTemperature, s.MinTemperature, s.State, s.ChargedKwh, s.DischargedKwh, s.MeterKw,
             }), tx);
         await db.ExecuteAsync("INSERT INTO alarm VALUES (@Time, @Code, @Level, @Message, @Recovered)",
             alarms.Select(a => new { Time = a.Time.ToUnixTimeMilliseconds(), a.Code, Level = (int)a.Level, a.Message, Recovered = a.Recovered ? 1 : 0 }), tx);
@@ -175,7 +180,7 @@ public sealed class EssRepository
         return rows.Select(r => new EssSample(
             DateTimeOffset.FromUnixTimeMilliseconds((long)r.time), (double)r.voltage, (double)r.current, (double)r.soc,
             (double)r.battery_kw, (double)r.grid_kw, (int)(long)r.max_cell, (int)(long)r.min_cell,
-            (double)r.max_temp, (double)r.min_temp, (string)r.state, (double)r.charged, (double)r.discharged)).ToList();
+            (double)r.max_temp, (double)r.min_temp, (string)r.state, (double)r.charged, (double)r.discharged, (double?)r.meter_kw)).ToList();
     }
 
     public async Task<IReadOnlyList<AlarmEvent>> QueryAlarmsAsync(DateTimeOffset from, DateTimeOffset to)

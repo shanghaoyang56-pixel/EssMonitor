@@ -26,9 +26,9 @@ public sealed record AlarmThresholds
     public double CurrentCritical { get; init; } = 155;
 }
 
-/// <summary>告警判定的输入。Bms / Pcs 为 null 表示当前没有可信数据，数值类规则保持原状态。ShouldRun 表示控制状态为运行中，PCS 理应在运行。BmsMissing 是 BMS 在线但没有按时收到的报文，正常为 null。</summary>
+/// <summary>告警判定的输入。Bms / Pcs 为 null 表示当前没有可信数据，数值类规则保持原状态。ShouldRun 表示控制状态为运行中，PCS 理应在运行。BmsMissing 是 BMS 在线但没有按时收到的报文，正常为 null。ExportKw 是向电网倒送的功率，没启用防逆流或没有电表数据时为 null。</summary>
 public sealed record AlarmInput(BmsSnapshot? Bms, PcsSnapshot? Pcs, bool BmsOnline, bool PcsOnline, bool ShouldRun = false,
-    string? BmsMissing = null);
+    string? BmsMissing = null, bool MeterOnline = true, double? ExportKw = null);
 
 /// <summary>
 /// 告警引擎：每条规则是一个边沿触发的状态机。
@@ -40,6 +40,8 @@ public sealed class AlarmEngine
     public const string BmsOfflineCode = "BMS_OFFLINE";
     public const string PcsOfflineCode = "PCS_OFFLINE";
     public const string BmsDataCode = "BMS_DATA";
+    public const string MeterOfflineCode = "METER_OFFLINE";
+    public const string GridExportCode = "GRID_EXPORT";
 
     private readonly object _lock = new();
     private readonly List<Rule> _rules;
@@ -84,6 +86,11 @@ public sealed class AlarmEngine
             new Rule(BmsDataCode, AlarmLevel.Critical, TimeSpan.Zero, (i, _) => i.BmsMissing is not null, (i, _) => i.Bms is not null,
                 i => $"BMS 数据不完整，收不到 {i.BmsMissing}"),
             new Rule(PcsOfflineCode, AlarmLevel.Critical, TimeSpan.Zero, (i, _) => !i.PcsOnline, (i, _) => i.PcsOnline, _ => "PCS 通信中断"),
+
+            // 电表掉线时功率已经自动限制，倒送由功率限制处理，都不需要停机。负荷骤降时会短暂倒送，持续 5 秒才算异常。
+            new Rule(MeterOfflineCode, AlarmLevel.Warning, TimeSpan.Zero, (i, _) => !i.MeterOnline, (i, _) => i.MeterOnline, _ => "并网点电表通信中断，已限制功率"),
+            new Rule(GridExportCode, AlarmLevel.Warning, TimeSpan.FromSeconds(5), (i, _) => i.ExportKw is { } kw ? kw > 1 : null,
+                (i, _) => i.ExportKw is <= 0, i => $"正在向电网倒送 {i.ExportKw:0.0} kW"),
         ];
     }
 

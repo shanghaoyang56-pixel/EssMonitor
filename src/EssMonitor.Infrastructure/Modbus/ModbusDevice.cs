@@ -1,0 +1,203 @@
+using System.Net.Sockets;
+using EssMonitor.Core.Models;
+using Microsoft.Extensions.Logging;
+using NModbus;
+
+namespace EssMonitor.Infrastructure.Modbus;
+
+/// <summary>
+/// Modbus TCP 主站的公共部分：每 200 ms 轮询一次，断线按 1、2、4… 秒退避重连，上限 10 秒。
+/// 任何一次读写超时或断开都直接重建连接：Modbus 请求超时后，迟到的应答可能会被当成下一次请求的结果。
+/// </summary>
+public abstract class ModbusDevice(string name, string host, int port, byte unitId, ILogger logger, TimeProvider? time) : IAsyncDisposable
+{
+    public static readonly TimeSpan OfflineTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(10);
+
+    private readonly ModbusFactory _factory = new();
+    private readonly SemaphoreSlim _io = new(1, 1); // NModbus 的 master 不是线程安全的
+    private readonly CancellationTokenSource _cts = new();
+
+    private Task? _loop;
+    private IModbusMaster? _master;
+    private TcpClient? _tcp;
+    private long _lastPoll;
+    private long _errors;
+
+    public string DisplayName => $"{host}:{port} #{unitId}";
+    public LinkState State { get; private set; } = LinkState.Disconnected;
+    public long Errors => Interlocked.Read(ref _errors);
+
+    public event Action<LinkState>? StateChanged;
+
+    public bool IsOnline
+    {
+        get
+        {
+            var last = Interlocked.Read(ref _lastPoll);
+            return last != 0 && Time.GetElapsedTime(last) < OfflineTimeout;
+        }
+    }
+
+    protected TimeProvider Time { get; } = time ?? TimeProvider.System;
+
+    protected byte UnitId => unitId;
+
+    public void Open() => _loop ??= Task.Run(ConnectionLoopAsync);
+
+    public async ValueTask DisposeAsync()
+    {
+        GC.SuppressFinalize(this);
+        if (_cts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        await _cts.CancelAsync();
+        if (_loop is not null)
+        {
+            await _loop;
+        }
+
+        SetState(LinkState.Disconnected);
+        _cts.Dispose();
+    }
+
+    /// <summary>读一轮数据并更新快照。已独占连接，直接用 master 读写即可。</summary>
+    protected abstract Task ReadAsync(IModbusMaster master);
+
+    protected async Task WriteAsync(ushort address, ushort value, CancellationToken ct)
+    {
+        await _io.WaitAsync(ct);
+        try
+        {
+            var master = _master ?? throw new IOException($"{name} 未连接");
+            await master.WriteSingleRegisterAsync(unitId, address, value);
+        }
+        catch (SlaveException ex)
+        {
+            throw new IOException($"{name} 拒绝写寄存器 {address}：{ex.Message}", ex);
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException or TimeoutException or InvalidOperationException)
+        {
+            _tcp?.Close();
+            throw new IOException($"写 {name} 寄存器失败：{ex.Message}", ex);
+        }
+        catch (IOException)
+        {
+            _tcp?.Close();
+            throw;
+        }
+        finally
+        {
+            _io.Release();
+        }
+    }
+
+    private async Task ConnectionLoopAsync()
+    {
+        var ct = _cts.Token;
+        var backoff = TimeSpan.FromSeconds(1);
+        SetState(LinkState.Connecting);
+
+        while (!ct.IsCancellationRequested)
+        {
+            using var tcp = new TcpClient { NoDelay = true, ReceiveTimeout = 1000, SendTimeout = 1000 };
+            try
+            {
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                    await tcp.ConnectAsync(host, port, timeout.Token);
+                }
+
+                var master = _factory.CreateMaster(tcp);
+                master.Transport.ReadTimeout = 1000;
+                master.Transport.WriteTimeout = 1000;
+                master.Transport.Retries = 0;
+                await SetMasterAsync(master, tcp);
+                SetState(LinkState.Connected);
+                backoff = TimeSpan.FromSeconds(1);
+
+                using var timer = new PeriodicTimer(PollInterval);
+                do
+                {
+                    await PollAsync(master, ct);
+                }
+                while (await timer.WaitForNextTickAsync(ct));
+            }
+            catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException
+                                           or TimeoutException or InvalidOperationException or OperationCanceledException)
+            {
+                if (!ct.IsCancellationRequested)
+                {
+                    Interlocked.Increment(ref _errors);
+                    logger.LogWarning("{Device} 连接失败或断开：{Message}", name, ex.Message);
+                }
+            }
+            finally
+            {
+                await SetMasterAsync(null, null);
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            SetState(LinkState.Reconnecting);
+            try
+            {
+                await Task.Delay(backoff, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
+        }
+    }
+
+    private async Task PollAsync(IModbusMaster master, CancellationToken ct)
+    {
+        await _io.WaitAsync(ct);
+        try
+        {
+            await ReadAsync(master);
+            Interlocked.Exchange(ref _lastPoll, Time.GetTimestamp());
+        }
+        catch (SlaveException ex)
+        {
+            // 从站返回异常码，连接本身没问题，下个周期再读。
+            Interlocked.Increment(ref _errors);
+            logger.LogWarning("{Device} 异常响应：{Message}", name, ex.Message);
+        }
+        finally
+        {
+            _io.Release();
+        }
+    }
+
+    private async Task SetMasterAsync(IModbusMaster? master, TcpClient? tcp)
+    {
+        await _io.WaitAsync(CancellationToken.None);
+        if (master is null)
+        {
+            _master?.Dispose();
+        }
+
+        (_master, _tcp) = (master, tcp);
+        _io.Release();
+    }
+
+    private void SetState(LinkState state)
+    {
+        if (State != state)
+        {
+            State = state;
+            StateChanged?.Invoke(state);
+        }
+    }
+}

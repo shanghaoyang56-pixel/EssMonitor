@@ -5,6 +5,7 @@ using EssMonitor.App.Services;
 using EssMonitor.Infrastructure;
 using EssMonitor.Infrastructure.Alarms;
 using EssMonitor.Infrastructure.Cloud;
+using EssMonitor.Infrastructure.Control;
 using EssMonitor.Infrastructure.Storage;
 using EssMonitor.Protocol.Bms;
 
@@ -22,7 +23,7 @@ public sealed partial class ThresholdRow(string name, string unit, double value,
     public AlarmThresholds ApplyTo(AlarmThresholds t) => set(t, Value);
 }
 
-/// <summary>连接参数、SOC 范围和告警阈值。保存后下次连接生效；阈值和 SOC 范围立即生效。</summary>
+/// <summary>连接参数、SOC 范围和告警阈值。保存后下次连接生效；阈值、SOC 范围和并网点限值立即生效。</summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly SettingsStore _store;
@@ -40,6 +41,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         var m = s.Mqtt;
         (_mqttEnabled, _mqttHost, _mqttPort, _mqttUseTls) = (m.Enabled, m.Host, m.Port, m.UseTls);
         (_mqttUserName, _mqttStationId, _mqttInterval) = (m.UserName, m.StationId, m.IntervalSeconds);
+
+        var g = s.Grid;
+        (_meterEnabled, _meterHost, _meterPort, _meterUnitId) = (g.Enabled, g.MeterHost, g.MeterPort, g.MeterUnitId);
+        (_preventExport, _demandLimitKw, _gridMarginKw) = (g.PreventExport, g.DemandLimitKw, g.MarginKw);
 
         var t = s.Thresholds;
         Thresholds =
@@ -114,6 +119,27 @@ public sealed partial class SettingsViewModel : ObservableObject
     private int _retentionDays;
 
     [ObservableProperty]
+    private bool _meterEnabled;
+
+    [ObservableProperty]
+    private string _meterHost;
+
+    [ObservableProperty]
+    private int _meterPort;
+
+    [ObservableProperty]
+    private byte _meterUnitId;
+
+    [ObservableProperty]
+    private bool _preventExport;
+
+    [ObservableProperty]
+    private double _demandLimitKw;
+
+    [ObservableProperty]
+    private double _gridMarginKw;
+
+    [ObservableProperty]
     private bool _mqttEnabled;
 
     [ObservableProperty]
@@ -151,6 +177,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         UseSerialCan = UseSerialCan, CanHost = CanHost.Trim(), CanPort = CanPort, SerialPort = SerialPort, BaudRate = BaudRate,
         PcsHost = PcsHost.Trim(), PcsPort = PcsPort, PcsUnitId = PcsUnitId, MinSoc = MinSoc, MaxSoc = MaxSoc,
         DbcFile = DbcFile, WatchdogSeconds = WatchdogSeconds, RetentionDays = RetentionDays,
+        Grid = new GridOptions
+        {
+            Enabled = MeterEnabled, MeterHost = MeterHost.Trim(), MeterPort = MeterPort, MeterUnitId = MeterUnitId,
+            PreventExport = PreventExport, DemandLimitKw = DemandLimitKw, MarginKw = GridMarginKw,
+        },
         Mqtt = new MqttOptions
         {
             Enabled = MqttEnabled, Host = MqttHost.Trim(), Port = MqttPort, UseTls = MqttUseTls,
@@ -194,7 +225,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         _store.Save(settings);
         Saved?.Invoke(settings);
-        (Message, HasError) = ($"已保存（{DateTime.Now:HH:mm:ss}）。阈值和 SOC 范围立即生效，连接参数下次连接生效", false);
+        (Message, HasError) = ($"已保存（{DateTime.Now:HH:mm:ss}）。阈值、SOC 范围和并网点限值立即生效，连接参数下次连接生效", false);
     }
 
     private static string[] GetSerialPorts()

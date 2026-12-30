@@ -81,6 +81,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (_station is not null)
             {
                 _station.Alarms.Thresholds = s.Thresholds;
+                _station.Grid.Options = s.Grid;
                 (_station.Limiter.MinSoc, _station.Limiter.MaxSoc) = (s.MinSoc, s.MaxSoc);
             }
         };
@@ -128,6 +129,16 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _pcsOnline;
+
+    /// <summary>本次连接是否接了并网点电表；没接就不显示相关内容。</summary>
+    [ObservableProperty]
+    private bool _hasMeter;
+
+    [ObservableProperty]
+    private bool _meterOnline;
+
+    [ObservableProperty]
+    private string _meterText = "—";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsManual))]
@@ -417,6 +428,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         (IsConnected, IsReady, BmsOnline, PcsOnline) = (false, false, false, false);
+        (HasMeter, MeterOnline, MeterText) = (false, false, "—");
         (State, HasCriticalAlarm, StatusBar) = (StationState.Stopped, false, "未连接");
         ActiveAlarms.Clear();
     }
@@ -455,6 +467,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         var view = station.GetView();
         (State, BmsOnline, PcsOnline) = (view.State, view.BmsOnline, view.PcsOnline);
+        (HasMeter, MeterOnline) = (view.HasMeter, view.Meter is not null);
         IsReady = view is { Bms: not null, Pcs: not null };
         if (IsReady && Message == "正在连接设备…")
         {
@@ -503,6 +516,10 @@ public sealed partial class MainViewModel : ObservableObject
             GridText = $"{p.GridVoltage:0.0} V    {p.GridFrequency:0.00} Hz";
             EnergyText = $"充 {p.ChargedKwh:0.0} / 放 {p.DischargedKwh:0.0} kWh";
         }
+
+        MeterText = view.Meter is not { } m ? "电表离线"
+            : $"{(m.PowerKw < 0 ? "倒送" : "取电")} {Math.Abs(m.PowerKw):0.0} kW" + (view.LoadKw is { } load ? $"    负荷 {load:0.0} kW" : "") +
+              $"\n累计取电 {m.ImportedKwh:0.0} / 倒送 {m.ExportedKwh:0.0} kWh";
     }
 
     private void DrainQueues(StationView view)

@@ -85,6 +85,7 @@ public sealed class MqttUplink : IAsyncDisposable
             Ts = s.Time.ToUnixTimeMilliseconds(), s.State, Soc = Round(s.Soc), Voltage = Round(s.Voltage), Current = Round(s.Current),
             BatteryPower = Round(s.BatteryPowerKw), GridPower = Round(s.GridPowerKw), s.MaxCellMv, s.MinCellMv,
             s.MaxTemperature, s.MinTemperature, ChargedKwh = Round(s.ChargedKwh), DischargedKwh = Round(s.DischargedKwh),
+            MeterPower = s.MeterKw is { } meter ? Round(meter) : (double?)null,
         }, important: false);
     }
 
