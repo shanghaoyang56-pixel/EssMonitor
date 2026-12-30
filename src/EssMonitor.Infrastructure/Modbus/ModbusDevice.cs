@@ -6,13 +6,15 @@ using NModbus;
 namespace EssMonitor.Infrastructure.Modbus;
 
 /// <summary>
-/// Modbus TCP 主站的公共部分：每 200 ms 轮询一次，断线按 1、2、4… 秒退避重连，上限 10 秒。
+/// Modbus TCP 主站的公共部分：每 200 ms 轮询一次，断线后 0.2 秒重连，再失败按 0.4、0.8… 秒退避，上限 10 秒。
+/// 第一次重连要快：等得太久，PCS 会因为收不到心跳而触发看门狗。
 /// 任何一次读写超时或断开都直接重建连接：Modbus 请求超时后，迟到的应答可能会被当成下一次请求的结果。
 /// </summary>
 public abstract class ModbusDevice(string name, string host, int port, byte unitId, ILogger logger, TimeProvider? time) : IAsyncDisposable
 {
     public static readonly TimeSpan OfflineTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan MinBackoff = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(10);
 
     private readonly ModbusFactory _factory = new();
@@ -98,7 +100,7 @@ public abstract class ModbusDevice(string name, string host, int port, byte unit
     private async Task ConnectionLoopAsync()
     {
         var ct = _cts.Token;
-        var backoff = TimeSpan.FromSeconds(1);
+        var backoff = MinBackoff;
         SetState(LinkState.Connecting);
 
         while (!ct.IsCancellationRequested)
@@ -118,12 +120,12 @@ public abstract class ModbusDevice(string name, string host, int port, byte unit
                 master.Transport.Retries = 0;
                 await SetMasterAsync(master, tcp);
                 SetState(LinkState.Connected);
-                backoff = TimeSpan.FromSeconds(1);
 
                 using var timer = new PeriodicTimer(PollInterval);
                 do
                 {
                     await PollAsync(master, ct);
+                    backoff = MinBackoff; // 真正通信成功才重置，否则对端一连上就断开时会变成高频重连
                 }
                 while (await timer.WaitForNextTickAsync(ct));
             }

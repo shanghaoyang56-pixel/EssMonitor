@@ -22,7 +22,7 @@ public static class PcsRegisterMap
     /// <summary>写 1 复位故障，PCS 处理后清零。</summary>
     public const ushort FaultReset = 102;
 
-    /// <summary>上位机心跳：每秒写一个和上次不同的值。</summary>
+    /// <summary>上位机心跳：每次写一个和上次不同的值，间隔为看门狗时限的 1/4，最长 1 秒。</summary>
     public const ushort Heartbeat = 103;
 
     /// <summary>
