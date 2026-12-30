@@ -56,14 +56,22 @@ public sealed class ProtectionTests : IAsyncLifetime
         await WaitAsync(() => Math.Abs(Plant.GetPcs().ActivePowerKw - powerKw) < 3, "功率到位");
     }
 
-    private static async Task WaitAsync(Func<bool> condition, string what, int seconds = 20)
+    private async Task WaitAsync(Func<bool> condition, string what, int seconds = 20)
     {
         var deadline = Environment.TickCount64 + seconds * 1000;
         while (!condition())
         {
-            Assert.True(Environment.TickCount64 < deadline, $"等待超时：{what}");
+            Assert.True(Environment.TickCount64 < deadline, $"等待超时：{what}。{Describe()}");
             await Task.Delay(50);
         }
+    }
+
+    /// <summary>失败时附上现场状态，否则 CI 上偶发的问题无从查起。</summary>
+    private string Describe()
+    {
+        var pcs = Plant.GetPcs();
+        return $"上位机 {_station.State}，PCS {pcs.RunState} 故障码 0x{pcs.FaultCode:X2} 设定 {pcs.PowerSetpointKw} kW；" +
+               $"操作：{string.Join("、", _operations.Select(o => $"{o.Action}={o.Result}"))}；告警：{string.Join("、", _alarms.Select(x => x.Code))}";
     }
 
     [Fact]
@@ -110,6 +118,30 @@ public sealed class ProtectionTests : IAsyncLifetime
 
         await WaitAsync(() => Plant.GetPcs() is { RunState: PcsRunState.Stopped, FaultCode: PcsRegisterMap.WatchdogFaultCode }, "看门狗停机");
         await WaitAsync(() => !Plant.GetBms().ContactorClosed, "分闸");
+    }
+
+    [Fact]
+    public async Task ShortWatchdogDoesNotTripInNormalOperation()
+    {
+        await StartRunningAsync(40, watchdogSeconds: 1);
+        await Task.Delay(5000);
+        Assert.Equal(0, Plant.GetPcs().FaultCode);
+        Assert.Equal(StationState.Running, _station.State);
+    }
+
+    [Fact]
+    public async Task SingleReconnectDoesNotTripTheWatchdog()
+    {
+        await StartRunningAsync(40, watchdogSeconds: 2);
+        for (var i = 0; i < 4; i++)
+        {
+            _relay.Cut(); // 只断一下，马上恢复；重连要等 1 秒
+            _relay.Restore();
+            await Task.Delay(2300);
+            Assert.True(Plant.GetPcs().FaultCode == 0, $"第 {i + 1} 次断线后看门狗误动作");
+        }
+
+        Assert.Equal(StationState.Running, _station.State);
     }
 
     [Fact]
