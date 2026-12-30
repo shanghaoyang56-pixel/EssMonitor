@@ -5,18 +5,20 @@ namespace EssMonitor.Simulator;
 public static class SimulatorProgram
 {
     private const string Usage = """
-        EssMonitor 模拟储能柜（BMS 走 CAN，PCS 走 Modbus TCP）
+        EssMonitor 模拟储能柜（BMS 走 CAN，PCS 和并网点电表走 Modbus TCP）
 
         选项:
           --can <端口>        CAN（SLCAN over TCP）端口，默认 9200
           --serial <串口>     CAN 改走串口，如 COM4（配合 com0com 虚拟串口）
           --modbus <端口>     PCS 的 Modbus TCP 端口，默认 5020
+          --meter <端口>      并网点电表的 Modbus TCP 端口，默认 5021
+          --load <kW>         厂区负荷，默认 120
           --mqtt <端口>       启动内置 MQTT 服务器代替云平台，打印收到的消息
           --dbc <文件>        BMS 使用另一份 DBC，模拟更换 BMS 厂家
           --soc <0-100>       初始 SOC，默认 60
           --speed <倍数>      SOC 变化加速倍数，默认 1，演示可用 60
           --corrupt <0-1>     CAN 报文损坏概率
-          --fault <场景>      cell-ov | imbalance | over-temp | insulation | bms-silent | bms-partial | pcs-fault
+          --fault <场景>      cell-ov | imbalance | over-temp | insulation | bms-silent | bms-partial | pcs-fault | load-drop
           --fault-after <秒>  多少秒后触发故障，默认 20
         """;
 
@@ -81,6 +83,8 @@ public static class SimulatorProgram
                 "--can" => o with { CanPort = Int() },
                 "--serial" => o with { SerialPort = value },
                 "--modbus" => o with { ModbusPort = Int() },
+                "--meter" => o with { MeterPort = Int() },
+                "--load" => o with { LoadKw = Num() },
                 "--mqtt" => o with { MqttPort = Int() },
                 "--dbc" => o with { Dbc = Protocol.Bms.BmsProtocol.LoadExternal(value) },
                 "--soc" => o with { InitialSoc = Num() },
@@ -98,6 +102,7 @@ public static class SimulatorProgram
                         "bms-silent" => FaultScenario.BmsSilent,
                         "bms-partial" => FaultScenario.BmsPartial,
                         "pcs-fault" => FaultScenario.PcsFault,
+                        "load-drop" => FaultScenario.LoadDrop,
                         _ => throw new ArgumentException($"未知故障场景 {value}"),
                     },
                 },

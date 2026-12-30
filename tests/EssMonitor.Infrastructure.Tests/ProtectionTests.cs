@@ -17,8 +17,8 @@ public sealed class ProtectionTests : IAsyncLifetime
     private readonly ConcurrentQueue<OperationLog> _operations = new();
     private readonly ConcurrentQueue<EssSample> _samples = new();
     private readonly ShiftableClock _clock = new();
-    private readonly SimulatorHost _simulator = new(new SimulatorOptions { CanPort = 0, ModbusPort = 0 });
-    private PcsRelay _relay = null!;
+    private readonly SimulatorHost _simulator = new(new SimulatorOptions { CanPort = 0, ModbusPort = 0, MeterPort = 0 });
+    private ModbusRelay _relay = null!;
     private EssStation _station = null!;
 
     private BatteryPlant Plant => _simulator.Plant;
@@ -26,7 +26,7 @@ public sealed class ProtectionTests : IAsyncLifetime
     public Task InitializeAsync()
     {
         _simulator.Start();
-        _relay = new PcsRelay(_simulator.ModbusPort);
+        _relay = new ModbusRelay(_simulator.ModbusPort);
         return Task.CompletedTask;
     }
 

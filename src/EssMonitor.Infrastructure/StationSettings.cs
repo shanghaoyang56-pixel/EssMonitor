@@ -6,6 +6,7 @@ using EssMonitor.Infrastructure.Analysis;
 using EssMonitor.Infrastructure.Can;
 using EssMonitor.Infrastructure.Cloud;
 using EssMonitor.Infrastructure.Control;
+using EssMonitor.Infrastructure.Meter;
 using EssMonitor.Infrastructure.Pcs;
 using EssMonitor.Protocol.Bms;
 using Microsoft.Extensions.Logging;
@@ -35,6 +36,7 @@ public sealed record StationSettings
 
     public double MinSoc { get; init; } = 10;
     public double MaxSoc { get; init; } = 95;
+    public GridOptions Grid { get; init; } = new();
     public MqttOptions Mqtt { get; init; } = new();
     public AlarmThresholds Thresholds { get; init; } = new();
     public IReadOnlyList<TariffSegment> Tariff { get; init; } = TariffPlan.Default.Segments;
@@ -60,7 +62,7 @@ public sealed record StationSettings
             : t.CellHighWarningMv > t.CellHighCriticalMv || t.CellSpreadWarningMv > t.CellSpreadCriticalMv ||
               t.TemperatureHighWarning > t.TemperatureHighCritical ? "过压、压差、高温的一级阈值不能高于二级"
             : t.CellLowWarningMv < t.CellLowCriticalMv || t.InsulationWarningKohm < t.InsulationCriticalKohm ? "欠压、绝缘的一级阈值不能低于二级"
-            : null;
+            : Grid.Validate();
     }
 
     public EssStation CreateStation(ILoggerFactory loggers, out ICanBus bus)
@@ -69,11 +71,13 @@ public sealed record StationSettings
         var canLogger = loggers.CreateLogger("CAN");
         bus = UseSerialCan ? SlcanBus.OverSerial(SerialPort, BaudRate, canLogger) : SlcanBus.OverTcp(CanHost, CanPort, canLogger);
         var pcs = new PcsClient(PcsHost, PcsPort, PcsUnitId, loggers.CreateLogger("PCS"));
-        var station = new EssStation(bus, pcs, new AlarmEngine(Thresholds), loggers.CreateLogger("Station"), dbc: dbc)
+        var meter = Grid.Enabled ? new MeterClient(Grid.MeterHost, Grid.MeterPort, Grid.MeterUnitId, loggers.CreateLogger("Meter")) : null;
+        var station = new EssStation(bus, pcs, new AlarmEngine(Thresholds), loggers.CreateLogger("Station"), dbc: dbc, meter: meter)
         {
             Watchdog = TimeSpan.FromSeconds(WatchdogSeconds),
             Schedule = new PowerSchedule(Schedule),
         };
+        station.Grid.Options = Grid;
         (station.Limiter.MinSoc, station.Limiter.MaxSoc) = (MinSoc, MaxSoc);
         return station;
     }

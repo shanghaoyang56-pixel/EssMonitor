@@ -2,6 +2,7 @@ using EssMonitor.Core.Models;
 using EssMonitor.Infrastructure.Alarms;
 using EssMonitor.Infrastructure.Bms;
 using EssMonitor.Infrastructure.Can;
+using EssMonitor.Infrastructure.Meter;
 using EssMonitor.Infrastructure.Pcs;
 using EssMonitor.Protocol.Bms;
 using EssMonitor.Protocol.Can;
@@ -26,7 +27,10 @@ public enum ControlMode
     Schedule,
 }
 
-/// <summary>界面一次刷新需要的全部状态。ShutdownIncomplete 表示停机有步骤没完成，设备可能还在运行。</summary>
+/// <summary>
+/// 界面一次刷新需要的全部状态。ShutdownIncomplete 表示停机有步骤没完成，设备可能还在运行。
+/// HasMeter 表示接了并网点电表，Meter 在电表离线时为 null。
+/// </summary>
 public sealed record StationView(
     StationState State,
     BmsSnapshot? Bms,
@@ -38,7 +42,13 @@ public sealed record StationView(
     string? LimitReason,
     IReadOnlyList<AlarmEvent> ActiveAlarms,
     CanStatistics Can,
-    bool ShutdownIncomplete);
+    bool ShutdownIncomplete,
+    bool HasMeter,
+    MeterSnapshot? Meter)
+{
+    /// <summary>厂区负荷 = 并网点功率 + PCS 功率。</summary>
+    public double? LoadKw => EssStation.LoadOf(Meter, Pcs);
+}
 
 /// <summary>
 /// 储能站控制核心：启停状态机、功率调度、保护联锁。
@@ -51,12 +61,14 @@ public sealed record StationView(
 public sealed class EssStation : IAsyncDisposable
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan MeterAdoptWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan ShutdownRetryInterval = TimeSpan.FromSeconds(5);
     private const double SafeOpenCurrent = 5;
 
     private readonly ICanBus _bus;
     private readonly BmsClient _bms;
     private readonly PcsClient _pcs;
+    private readonly MeterClient? _meter;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
     private readonly SemaphoreSlim _sequence = new(1, 1);
@@ -77,15 +89,20 @@ public sealed class EssStation : IAsyncDisposable
     private DateTimeOffset _lastCellSample;
     private bool _bmsSeen;
     private bool _pcsSeen;
+    private bool _meterSeen;
+    private long _lastGridLimit;
+    private long _openedAt;
     private bool _adoptChecked;
     private bool _protectionTripped;
     private bool _shutdownIncomplete;
     private long _lastShutdown;
 
-    public EssStation(ICanBus bus, PcsClient pcs, AlarmEngine alarms, ILogger logger, TimeProvider? time = null, DbcDatabase? dbc = null)
+    public EssStation(ICanBus bus, PcsClient pcs, AlarmEngine alarms, ILogger logger, TimeProvider? time = null, DbcDatabase? dbc = null,
+        MeterClient? meter = null)
     {
         _bus = bus;
         _pcs = pcs;
+        _meter = meter;
         _logger = logger;
         _time = time ?? TimeProvider.System;
         _bms = new BmsClient(bus, logger, _time, dbc);
@@ -96,6 +113,9 @@ public sealed class EssStation : IAsyncDisposable
     public AlarmEngine Alarms { get; }
 
     public PowerLimiter Limiter { get; } = new();
+
+    /// <summary>并网点限制，只在接了电表时起作用。</summary>
+    public GridLimiter Grid { get; } = new();
 
     public PowerSchedule Schedule { get; set; } = PowerSchedule.Default;
 
@@ -129,8 +149,10 @@ public sealed class EssStation : IAsyncDisposable
 
     public void Open()
     {
+        _openedAt = _time.GetTimestamp();
         _bus.Open();
         _pcs.Open();
+        _meter?.Open();
         _loop ??= Task.Run(MainLoopAsync);
     }
 
@@ -141,9 +163,15 @@ public sealed class EssStation : IAsyncDisposable
         lock (_lock)
         {
             return new StationView(_state, bmsOnline && bms.IsComplete ? bms : null, pcsOnline ? _pcs.GetSnapshot() : null,
-                bmsOnline, pcsOnline, _requested, _dispatched, _limitReason, Alarms.Active, _bms.GetStatistics(), _shutdownIncomplete);
+                bmsOnline, pcsOnline, _requested, _dispatched, _limitReason, Alarms.Active, _bms.GetStatistics(), _shutdownIncomplete,
+                _meter is not null, OnlineMeter());
         }
     }
+
+    /// <summary>由并网点功率和 PCS 功率推算负荷；缺任何一个都算不出来。</summary>
+    internal static double? LoadOf(MeterSnapshot? meter, PcsSnapshot? pcs) => meter?.PowerKw + pcs?.ActivePowerKw;
+
+    private MeterSnapshot? OnlineMeter() => _meter is { IsOnline: true } meter ? meter.GetSnapshot() : null;
 
     /// <summary>启动。成功返回 null，否则返回失败原因。</summary>
     public async Task<string?> StartAsync()
@@ -299,6 +327,10 @@ public sealed class EssStation : IAsyncDisposable
         _bms.Dispose();
         await _bus.DisposeAsync();
         await _pcs.DisposeAsync();
+        if (_meter is not null)
+        {
+            await _meter.DisposeAsync();
+        }
     }
 
     /// <summary>上次停机有步骤失败，设备可能还在运行或没有分闸。</summary>
@@ -451,23 +483,26 @@ public sealed class EssStation : IAsyncDisposable
         var pcs = _pcs.IsOnline ? _pcs.GetSnapshot() : null;
         _bmsSeen |= _bms.IsOnline;
         _pcsSeen |= _pcs.IsOnline;
+        var meter = OnlineMeter();
+        _meterSeen |= meter is not null;
 
         // 首次连上之前不报离线。
         var input = new AlarmInput(bms, pcs, _bms.IsOnline || !_bmsSeen, _pcs.IsOnline || !_pcsSeen,
-            State == StationState.Running, _bms.MissingMessages);
+            State == StationState.Running, _bms.MissingMessages,
+            meter is not null || !_meterSeen, Grid.Options.PreventExport ? -meter?.PowerKw : null);
         foreach (var alarm in Alarms.Evaluate(input, now))
         {
             AlarmRaised?.Invoke(alarm);
         }
 
-        AdoptRunningDevice(bms, pcs);
+        AdoptRunningDevice(bms, pcs, meter);
         TriggerProtection();
         CompleteShutdownWhenPossible(bms, pcs);
 
         // 不在主循环里等待下发结果：PCS 卡住时，告警判定和保护不能跟着停。
         if (State == StationState.Running && bms is not null && _dispatchTask.IsCompleted)
         {
-            _dispatchTask = Task.Run(() => DispatchAsync(bms, now));
+            _dispatchTask = Task.Run(() => DispatchAsync(bms, LoadOf(meter, pcs), now));
         }
 
         if (bms is not null && IsDue(_lastSample, now, TimeSpan.FromSeconds(1)))
@@ -475,7 +510,7 @@ public sealed class EssStation : IAsyncDisposable
             _lastSample = now;
             SampleProduced?.Invoke(new EssSample(now, bms.Voltage, bms.Current, bms.Soc, bms.PowerKw, pcs?.ActivePowerKw ?? 0,
                 bms.MaxCellMv, bms.MinCellMv, bms.MaxTemperature, bms.MinTemperature, State.ToString(),
-                pcs?.ChargedKwh ?? 0, pcs?.DischargedKwh ?? 0));
+                pcs?.ChargedKwh ?? 0, pcs?.DischargedKwh ?? 0, meter?.PowerKw));
         }
 
         if (bms is not null && IsDue(_lastCellSample, now, CellSampleInterval) && bms.CellsMv.All(c => c > 0))
@@ -489,9 +524,15 @@ public sealed class EssStation : IAsyncDisposable
     private static bool IsDue(DateTimeOffset last, DateTimeOffset now, TimeSpan interval) => now < last || now - last >= interval;
 
     /// <summary>上位机重启时设备可能还在运行：接管并沿用原来的功率设定，而不是让它突然停机。</summary>
-    private void AdoptRunningDevice(BmsSnapshot? bms, PcsSnapshot? pcs)
+    private void AdoptRunningDevice(BmsSnapshot? bms, PcsSnapshot? pcs, MeterSnapshot? meter)
     {
         if (_adoptChecked || bms is null || pcs is null)
+        {
+            return;
+        }
+
+        // 接了电表就稍等它连上，否则会因为暂时没有电表数据而把功率降到 0。
+        if (_meter is not null && meter is null && _time.GetElapsedTime(_openedAt) < MeterAdoptWait)
         {
             return;
         }
@@ -582,13 +623,20 @@ public sealed class EssStation : IAsyncDisposable
         }
     }
 
-    private async Task DispatchAsync(BmsSnapshot bms, DateTimeOffset now)
+    private async Task DispatchAsync(BmsSnapshot bms, double? loadKw, DateTimeOffset now)
     {
         var requested = Mode == ControlMode.Schedule
             ? Schedule.PowerAt(_time.GetLocalNow().TimeOfDay)
             : ManualPowerKw;
         var limit = Limiter.Limit(requested, bms);
         requested = double.IsFinite(requested) ? requested : 0;
+        if (_meter is not null)
+        {
+            // 在设备限制的基础上再收窄，两者都限制时显示更严的那个原因。
+            var grid = Grid.Limit(limit.PowerKw, loadKw, _time.GetElapsedTime(_lastGridLimit));
+            _lastGridLimit = _time.GetTimestamp();
+            limit = grid.Reason is null ? limit : grid;
+        }
 
         double previous;
         lock (_lock)

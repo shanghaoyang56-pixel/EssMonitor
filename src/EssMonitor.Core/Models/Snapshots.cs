@@ -88,7 +88,16 @@ public sealed record PcsSnapshot
     public double PowerSetpointKw { get; init; }
 }
 
-/// <summary>每秒一条的运行记录，用于曲线、存库和导出。</summary>
+/// <summary>并网点电表快照。功率从电网取电为正，向电网倒送为负。</summary>
+public sealed record MeterSnapshot
+{
+    public DateTimeOffset Time { get; init; }
+    public double PowerKw { get; init; }
+    public double ImportedKwh { get; init; }
+    public double ExportedKwh { get; init; }
+}
+
+/// <summary>每秒一条的运行记录，用于曲线、存库和导出。GridPowerKw 是 PCS 交流侧功率；MeterKw 是并网点功率，没接电表时为 null。</summary>
 public sealed record EssSample(
     DateTimeOffset Time,
     double Voltage,
@@ -102,7 +111,8 @@ public sealed record EssSample(
     double MinTemperature,
     string State,
     double ChargedKwh = 0,
-    double DischargedKwh = 0);
+    double DischargedKwh = 0,
+    double? MeterKw = null);
 
 /// <summary>某一时刻全部电芯的电压（mV），定期存库，用于追溯单节电芯和分析一致性。</summary>
 public sealed record CellSample(DateTimeOffset Time, IReadOnlyList<ushort> CellsMv);

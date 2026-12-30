@@ -12,7 +12,7 @@ using EssMonitor.Infrastructure.Storage;
 namespace EssMonitor.App.Services;
 
 /// <summary>
-/// 演示模式：连上模拟储能柜（默认端口，需要加 --mqtt 1883），启动、充放电、逐页截图，然后退出。
+/// 演示模式：连上模拟储能柜（默认端口，需要加 --mqtt 1883；不带 --expect-fault 时还要加 --load 60），启动、充放电、逐页截图，然后退出。
 /// 任何一步不符合预期都以非 0 退出码结束，可以当作界面冒烟测试。
 /// </summary>
 public static class DemoRunner
@@ -26,7 +26,13 @@ public static class DemoRunner
             await SeedHistoryAsync(repository);
             vm.CellSampleInterval = TimeSpan.FromSeconds(1);
             (vm.Settings.MqttEnabled, vm.Settings.MqttInterval) = (true, 1);
+            vm.Settings.MeterEnabled = true;
             vm.Settings.SaveCommand.Execute(null);
+            if (vm.Settings.HasError)
+            {
+                throw new InvalidOperationException($"保存设置失败：{vm.Settings.Message}");
+            }
+
             vm.ConnectCommand.Execute(null);
             await WaitAsync(() => vm.StartCommand.CanExecute(null), "连接设备");
 
@@ -49,7 +55,15 @@ public static class DemoRunner
                 return;
             }
 
+            // 负荷 60 kW、要求放电 80 kW：应该被防逆流限住，并且不倒送。
+            await WaitAsync(() => vm.DispatchText.Contains("防逆流"), "防逆流限功率");
             await Task.Delay(TimeSpan.FromSeconds(20));
+            if (!vm.MeterText.StartsWith("取电", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"防逆流没有生效：{vm.MeterText}");
+            }
+
+            Capture(window, Path.Combine(directory, "overview-anti-backflow.png"));
             vm.PowerInput = "-60";
             vm.ApplyPowerCommand.Execute(null);
             await Task.Delay(TimeSpan.FromSeconds(20));
