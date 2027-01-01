@@ -7,6 +7,7 @@ using EssMonitor.Infrastructure.Can;
 using EssMonitor.Infrastructure.Cloud;
 using EssMonitor.Infrastructure.Control;
 using EssMonitor.Infrastructure.Meter;
+using EssMonitor.Infrastructure.Modbus;
 using EssMonitor.Infrastructure.Pcs;
 using EssMonitor.Protocol.Bms;
 using EssMonitor.Protocol.Meter;
@@ -26,6 +27,11 @@ public sealed record StationSettings
     public string PcsHost { get; init; } = "127.0.0.1";
     public int PcsPort { get; init; } = 5020;
     public byte PcsUnitId { get; init; } = 1;
+
+    /// <summary>PCS 走 RS485 串口（Modbus RTU），不走网口。</summary>
+    public bool PcsUseSerial { get; init; }
+
+    public SerialLine PcsSerial { get; init; } = new();
 
     /// <summary>外部 DBC 文件，空表示用内置的。</summary>
     public string DbcFile { get; init; } = "";
@@ -70,8 +76,41 @@ public sealed record StationSettings
             : t.CellHighWarningMv > t.CellHighCriticalMv || t.CellSpreadWarningMv > t.CellSpreadCriticalMv ||
               t.TemperatureHighWarning > t.TemperatureHighCritical ? "过压、压差、高温的一级阈值不能高于二级"
             : t.CellLowWarningMv < t.CellLowCriticalMv || t.InsulationWarningKohm < t.InsulationCriticalKohm ? "欠压、绝缘的一级阈值不能低于二级"
-            : Grid.Validate();
+            : Grid.Validate() ?? ValidateSerial();
     }
+
+    /// <summary>检查 RS485：参数、从站地址，以及同一个串口有没有被冲突地使用。</summary>
+    private string? ValidateSerial()
+    {
+        var meterSerial = Grid is { Enabled: true, MeterUseSerial: true };
+        var problem = (PcsUseSerial ? PcsSerial.Validate("PCS ") : null) ?? (meterSerial ? Grid.MeterSerial.Validate("电表") : null);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        // 0 是广播地址，设备执行但不应答；248 以上保留。
+        if ((PcsUseSerial && PcsUnitId is 0 or > 247) || (meterSerial && Grid.MeterUnitId is 0 or > 247))
+        {
+            return "走串口时，从站地址应在 1–247 之间";
+        }
+
+        if (UseSerialCan && ((PcsUseSerial && SamePort(SerialPort, PcsSerial.Port)) || (meterSerial && SamePort(SerialPort, Grid.MeterSerial.Port))))
+        {
+            return $"{SerialPort} 已用于 CAN，PCS 和电表要用另外的串口";
+        }
+
+        if (!PcsUseSerial || !meterSerial || !SamePort(PcsSerial.Port, Grid.MeterSerial.Port))
+        {
+            return null;
+        }
+
+        return PcsSerial with { Port = "" } != Grid.MeterSerial with { Port = "" } ? "PCS 和电表用同一个串口时，波特率、校验位、停止位必须相同"
+            : PcsUnitId == Grid.MeterUnitId ? "PCS 和电表用同一个串口时，从站地址不能相同"
+            : null;
+    }
+
+    private static bool SamePort(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <exception cref="FormatException">DBC 或寄存器表读不了或内容不对。</exception>
     public EssStation CreateStation(ILoggerFactory loggers, out ICanBus bus)
@@ -81,8 +120,12 @@ public sealed record StationSettings
         var meterMap = Grid.Enabled ? LoadFile("电表寄存器表", Grid.MeterMapFile, MeterRegisterMap.Load) : null;
         var canLogger = loggers.CreateLogger("CAN");
         bus = UseSerialCan ? SlcanBus.OverSerial(SerialPort, BaudRate, canLogger) : SlcanBus.OverTcp(CanHost, CanPort, canLogger);
-        var pcs = new PcsClient(PcsHost, PcsPort, PcsUnitId, loggers.CreateLogger("PCS"), map: pcsMap);
-        var meter = Grid.Enabled ? new MeterClient(Grid.MeterHost, Grid.MeterPort, Grid.MeterUnitId, loggers.CreateLogger("Meter"), map: meterMap) : null;
+        var pcsLink = PcsUseSerial ? RtuModbusLink.OverSerial(PcsSerial) : (ModbusLink)new TcpModbusLink(PcsHost, PcsPort);
+        var meterLink = !Grid.MeterUseSerial ? new TcpModbusLink(Grid.MeterHost, Grid.MeterPort)
+            : PcsUseSerial && SamePort(PcsSerial.Port, Grid.MeterSerial.Port) ? pcsLink // 同一条总线，轮流收发
+            : RtuModbusLink.OverSerial(Grid.MeterSerial);
+        var pcs = new PcsClient(pcsLink, PcsUnitId, loggers.CreateLogger("PCS"), map: pcsMap);
+        var meter = Grid.Enabled ? new MeterClient(meterLink, Grid.MeterUnitId, loggers.CreateLogger("Meter"), map: meterMap) : null;
         var station = new EssStation(bus, pcs, new AlarmEngine(Thresholds), loggers.CreateLogger("Station"), dbc: dbc, meter: meter)
         {
             Watchdog = TimeSpan.FromSeconds(WatchdogSeconds),

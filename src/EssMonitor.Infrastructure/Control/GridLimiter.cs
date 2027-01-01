@@ -1,3 +1,4 @@
+using EssMonitor.Infrastructure.Modbus;
 namespace EssMonitor.Infrastructure.Control;
 
 /// <summary>并网点电表和功率限制的设置。</summary>
@@ -9,6 +10,11 @@ public sealed record GridOptions
     public string MeterHost { get; init; } = "127.0.0.1";
     public int MeterPort { get; init; } = 5021;
     public byte MeterUnitId { get; init; } = 1;
+
+    /// <summary>电表走 RS485 串口（Modbus RTU），不走网口。</summary>
+    public bool MeterUseSerial { get; init; }
+
+    public SerialLine MeterSerial { get; init; } = new();
 
     /// <summary>外部电表寄存器表（JSON），空表示用内置的。</summary>
     public string MeterMapFile { get; init; } = "";

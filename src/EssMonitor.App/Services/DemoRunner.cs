@@ -85,6 +85,13 @@ public static class DemoRunner
             await CaptureTabsAsync(window, directory, "",
                 ["overview", "cells", "cell-analysis", "alarms", "schedule", "energy", "history", "can", "settings"]);
 
+            // 设置页切到 RS485 串口的样子；只截图，不保存。
+            (vm.Settings.PcsUseSerial, vm.Settings.MeterUseSerial) = (true, true);
+            vm.Settings.PcsSerial.Parity = System.IO.Ports.Parity.Even;
+            await Task.Delay(500);
+            Capture(window, Path.Combine(directory, "settings-rs485.png"));
+            (vm.Settings.PcsUseSerial, vm.Settings.MeterUseSerial) = (false, false);
+
             // 运行中断开或关窗口都要先确认；取消后设备继续运行。
             CancelNextDialog(Path.Combine(directory, "confirm-disconnect.png"));
             await vm.DisconnectCommand.ExecuteAsync(null);

@@ -435,15 +435,33 @@
                                         <TextBlock Grid.Row="1" Text="波特率" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding BaudRate}" Margin="0,2" />
                                     </Grid>
 
-                                    <TextBlock Text="PCS（Modbus TCP）" Style="{StaticResource SectionTitle}" />
-                                    <Grid Margin="20,0,0,14">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="70" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                        <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
-                                        <TextBlock Text="主机" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding PcsHost}" Margin="0,2" />
-                                        <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PcsPort}" Margin="0,2" />
-                                        <TextBlock Grid.Row="2" Text="从站地址" VerticalAlignment="Center" /><TextBox Grid.Row="2" Grid.Column="1" Text="{Binding PcsUnitId}" Margin="0,2" />
-                                        <TextBlock Grid.Row="3" Text="看门狗 s" VerticalAlignment="Center" /><TextBox Grid.Row="3" Grid.Column="1" Text="{Binding WatchdogSeconds}" Margin="0,2" ToolTip="PCS 超过这么多秒收不到上位机心跳就自行停机，0 为关闭" />
-                                    </Grid>
+                                    <TextBlock Text="PCS（Modbus）" Style="{StaticResource SectionTitle}" />
+                                    <StackPanel Margin="20,0,0,14">
+                                        <WrapPanel Margin="0,0,0,4">
+                                            <RadioButton Content="网口（TCP）" IsChecked="{Binding UsePcsTcp}" GroupName="Pcs" Margin="0,0,20,0" />
+                                            <RadioButton Content="RS485 串口（RTU）" IsChecked="{Binding PcsUseSerial}" GroupName="Pcs" />
+                                        </WrapPanel>
+                                        <Grid Visibility="{Binding UsePcsTcp, Converter={StaticResource BoolToVisibility}}">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="70" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                            <TextBlock Text="主机" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding PcsHost}" Margin="0,2" />
+                                            <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PcsPort}" Margin="0,2" />
+                                        </Grid>
+                                        <Grid DataContext="{Binding PcsSerial}" Visibility="{Binding DataContext.PcsUseSerial, RelativeSource={RelativeSource AncestorType=StackPanel}, Converter={StaticResource BoolToVisibility}}">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="70" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                            <TextBlock Text="串口" VerticalAlignment="Center" /><ComboBox Grid.Column="1" IsEditable="True" ItemsSource="{Binding Ports}" Text="{Binding Port}" Margin="0,2" />
+                                            <TextBlock Grid.Row="1" Text="波特率" VerticalAlignment="Center" /><ComboBox Grid.Row="1" Grid.Column="1" IsEditable="True" ItemsSource="{Binding BaudRates}" Text="{Binding BaudRate}" Margin="0,2" />
+                                            <TextBlock Grid.Row="2" Text="校验位" VerticalAlignment="Center" /><ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Parities}" DisplayMemberPath="Name" SelectedValuePath="Value" SelectedValue="{Binding Parity}" Margin="0,2" />
+                                            <TextBlock Grid.Row="3" Text="停止位" VerticalAlignment="Center" /><ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding StopBitOptions}" SelectedItem="{Binding StopBits}" Margin="0,2" />
+                                        </Grid>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="70" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                            <TextBlock Text="从站地址" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding PcsUnitId}" Margin="0,2" />
+                                            <TextBlock Grid.Row="1" Text="看门狗 s" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding WatchdogSeconds}" Margin="0,2" ToolTip="PCS 超过这么多秒收不到上位机心跳就自行停机，0 为关闭" />
+                                        </Grid>
+                                    </StackPanel>
 
                                     <TextBlock Text="SOC 使用范围" Style="{StaticResource SectionTitle}" />
                                     <StackPanel Orientation="Horizontal" Margin="20,0,0,0">
@@ -501,18 +519,36 @@
                                 </Border>
                                 <Border Style="{StaticResource Card}">
                                     <StackPanel>
-                                        <TextBlock Text="并网点电表（Modbus TCP）" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="并网点电表（Modbus）" Style="{StaticResource SectionTitle}" />
                                         <CheckBox Content="已接电表，按负荷限制充放电功率" IsChecked="{Binding MeterEnabled}" Margin="0,0,0,6" />
-                                        <Grid IsEnabled="{Binding MeterEnabled}">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
-                                            <TextBlock Text="主机" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding MeterHost}" Margin="0,2" />
-                                            <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding MeterPort}" Margin="0,2" />
-                                            <TextBlock Grid.Row="2" Text="从站地址" VerticalAlignment="Center" /><TextBox Grid.Row="2" Grid.Column="1" Text="{Binding MeterUnitId}" Margin="0,2" />
-                                            <CheckBox Grid.Row="3" Grid.Column="1" Content="防逆流（不向电网倒送）" IsChecked="{Binding PreventExport}" Margin="0,6" />
-                                            <TextBlock Grid.Row="4" Text="需量上限 kW" VerticalAlignment="Center" /><TextBox Grid.Row="4" Grid.Column="1" Text="{Binding DemandLimitKw}" Margin="0,2" ToolTip="充电时从电网取电的总功率不超过它，0 为不限制" />
-                                            <TextBlock Grid.Row="5" Text="安全余量 kW" VerticalAlignment="Center" /><TextBox Grid.Row="5" Grid.Column="1" Text="{Binding GridMarginKw}" Margin="0,2" ToolTip="与限值保持的距离，用来吸收负荷波动、测量误差和 PCS 损耗" />
-                                        </Grid>
+                                        <StackPanel IsEnabled="{Binding MeterEnabled}">
+                                            <WrapPanel Margin="0,0,0,4">
+                                                <RadioButton Content="网口（TCP）" IsChecked="{Binding UseMeterTcp}" GroupName="Meter" Margin="0,0,20,0" />
+                                                <RadioButton Content="RS485 串口（RTU）" IsChecked="{Binding MeterUseSerial}" GroupName="Meter" />
+                                            </WrapPanel>
+                                            <Grid Visibility="{Binding UseMeterTcp, Converter={StaticResource BoolToVisibility}}">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                                <TextBlock Text="主机" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding MeterHost}" Margin="0,2" />
+                                                <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding MeterPort}" Margin="0,2" />
+                                            </Grid>
+                                            <Grid DataContext="{Binding MeterSerial}" Visibility="{Binding DataContext.MeterUseSerial, RelativeSource={RelativeSource AncestorType=StackPanel}, Converter={StaticResource BoolToVisibility}}">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                                <TextBlock Text="串口" VerticalAlignment="Center" /><ComboBox Grid.Column="1" IsEditable="True" ItemsSource="{Binding Ports}" Text="{Binding Port}" Margin="0,2" />
+                                                <TextBlock Grid.Row="1" Text="波特率" VerticalAlignment="Center" /><ComboBox Grid.Row="1" Grid.Column="1" IsEditable="True" ItemsSource="{Binding BaudRates}" Text="{Binding BaudRate}" Margin="0,2" />
+                                                <TextBlock Grid.Row="2" Text="校验位" VerticalAlignment="Center" /><ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Parities}" DisplayMemberPath="Name" SelectedValuePath="Value" SelectedValue="{Binding Parity}" Margin="0,2" />
+                                                <TextBlock Grid.Row="3" Text="停止位" VerticalAlignment="Center" /><ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding StopBitOptions}" SelectedItem="{Binding StopBits}" Margin="0,2" />
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                                <TextBlock Text="从站地址" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding MeterUnitId}" Margin="0,2" ToolTip="和 PCS 接在同一个串口上时，两者的从站地址不能相同" />
+                                                <CheckBox Grid.Row="1" Grid.Column="1" Content="防逆流（不向电网倒送）" IsChecked="{Binding PreventExport}" Margin="0,6" />
+                                                <TextBlock Grid.Row="2" Text="需量上限 kW" VerticalAlignment="Center" /><TextBox Grid.Row="2" Grid.Column="1" Text="{Binding DemandLimitKw}" Margin="0,2" ToolTip="充电时从电网取电的总功率不超过它，0 为不限制" />
+                                                <TextBlock Grid.Row="3" Text="安全余量 kW" VerticalAlignment="Center" /><TextBox Grid.Row="3" Grid.Column="1" Text="{Binding GridMarginKw}" Margin="0,2" ToolTip="与限值保持的距离，用来吸收负荷波动、测量误差和 PCS 损耗" />
+                                            </Grid>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource Card}">

@@ -37,10 +37,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _dialogs = dialogs;
         _store = store;
+        SerialPorts = GetSerialPorts();
         DatabasePath = repository.DatabasePath;
         var s = store.Load();
         (_useSerialCan, _canHost, _canPort, _serialPort, _baudRate) = (s.UseSerialCan, s.CanHost, s.CanPort, s.SerialPort, s.BaudRate);
         (_pcsHost, _pcsPort, _pcsUnitId, _minSoc, _maxSoc) = (s.PcsHost, s.PcsPort, s.PcsUnitId, s.MinSoc, s.MaxSoc);
+        (_pcsUseSerial, PcsSerial) = (s.PcsUseSerial, new SerialLineEditor(s.PcsSerial, SerialPorts));
         (_dbcFile, _pcsMapFile, _meterMapFile) = (s.DbcFile, s.PcsMapFile, s.Grid.MeterMapFile);
         (_watchdogSeconds, _retentionDays) = (s.WatchdogSeconds, s.RetentionDays);
         var m = s.Mqtt;
@@ -49,6 +51,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         var g = s.Grid;
         (_meterEnabled, _meterHost, _meterPort, _meterUnitId) = (g.Enabled, g.MeterHost, g.MeterPort, g.MeterUnitId);
+        (_meterUseSerial, MeterSerial) = (g.MeterUseSerial, new SerialLineEditor(g.MeterSerial, SerialPorts));
         (_preventExport, _demandLimitKw, _gridMarginKw) = (g.PreventExport, g.DemandLimitKw, g.MarginKw);
 
         var t = s.Thresholds;
@@ -77,7 +80,11 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<ThresholdRow> Thresholds { get; }
 
-    public string[] SerialPorts { get; } = GetSerialPorts();
+    public string[] SerialPorts { get; }
+
+    public SerialLineEditor PcsSerial { get; }
+
+    public SerialLineEditor MeterSerial { get; }
 
     public bool UseTcpCan
     {
@@ -100,6 +107,17 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private int _baudRate;
+
+    public bool UsePcsTcp
+    {
+        get => !PcsUseSerial;
+        set => PcsUseSerial = !value;
+    }
+
+    /// <summary>走 RS485 串口（Modbus RTU）。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsePcsTcp))]
+    private bool _pcsUseSerial;
 
     [ObservableProperty]
     private string _pcsHost;
@@ -139,6 +157,17 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _meterEnabled;
+
+    public bool UseMeterTcp
+    {
+        get => !MeterUseSerial;
+        set => MeterUseSerial = !value;
+    }
+
+    /// <summary>走 RS485 串口（Modbus RTU）。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UseMeterTcp))]
+    private bool _meterUseSerial;
 
     [ObservableProperty]
     private string _meterHost;
@@ -194,12 +223,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     public StationSettings Build() => _store.Load() with
     {
         UseSerialCan = UseSerialCan, CanHost = CanHost.Trim(), CanPort = CanPort, SerialPort = SerialPort, BaudRate = BaudRate,
-        PcsHost = PcsHost.Trim(), PcsPort = PcsPort, PcsUnitId = PcsUnitId, MinSoc = MinSoc, MaxSoc = MaxSoc,
+        PcsHost = PcsHost.Trim(), PcsPort = PcsPort, PcsUnitId = PcsUnitId,
+        PcsUseSerial = PcsUseSerial, PcsSerial = PcsSerial.Build(), MinSoc = MinSoc, MaxSoc = MaxSoc,
         DbcFile = DbcFile, PcsMapFile = PcsMapFile, WatchdogSeconds = WatchdogSeconds, RetentionDays = RetentionDays,
         Grid = new GridOptions
         {
             Enabled = MeterEnabled, MeterHost = MeterHost.Trim(), MeterPort = MeterPort, MeterUnitId = MeterUnitId,
-            MeterMapFile = MeterMapFile,
+            MeterUseSerial = MeterUseSerial, MeterSerial = MeterSerial.Build(), MeterMapFile = MeterMapFile,
             PreventExport = PreventExport, DemandLimitKw = DemandLimitKw, MarginKw = GridMarginKw,
         },
         Mqtt = new MqttOptions

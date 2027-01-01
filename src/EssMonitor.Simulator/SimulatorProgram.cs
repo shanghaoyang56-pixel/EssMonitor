@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.IO.Ports;
+using NModbus.Serial;
 
 namespace EssMonitor.Simulator;
 
@@ -12,6 +14,9 @@ public static class SimulatorProgram
           --serial <串口>     CAN 改走串口，如 COM4（配合 com0com 虚拟串口）
           --modbus <端口>     PCS 的 Modbus TCP 端口，默认 5020
           --meter <端口>      并网点电表的 Modbus TCP 端口，默认 5021
+          --rs485 <串口[:波特率[:校验]]>
+                              PCS（地址 1）和电表（地址 2）同时挂到一条 RS485 总线上，走 Modbus RTU。
+                              默认 9600 无校验，校验可填 N、E、O，如 COM7:9600:E（8 位数据、1 位停止位）
           --load <kW>         厂区负荷，默认 120
           --mqtt <端口>       启动内置 MQTT 服务器代替云平台，打印收到的消息
           --dbc <文件>        BMS 使用另一份 DBC，模拟更换 BMS 厂家
@@ -86,6 +91,7 @@ public static class SimulatorProgram
                 "--serial" => o with { SerialPort = value },
                 "--modbus" => o with { ModbusPort = Int() },
                 "--meter" => o with { MeterPort = Int() },
+                "--rs485" => o with { OpenRs485 = ParseRs485(value) },
                 "--load" => o with { LoadKw = Num() },
                 "--mqtt" => o with { MqttPort = Int() },
                 "--dbc" => o with { Dbc = Protocol.Bms.BmsProtocol.LoadExternal(value) },
@@ -115,5 +121,24 @@ public static class SimulatorProgram
         }
 
         return o;
+    }
+
+    private static Func<SerialPortAdapter> ParseRs485(string text)
+    {
+        var parts = text.Split(':');
+        var baud = parts.Length > 1 ? int.Parse(parts[1], CultureInfo.InvariantCulture) : 9600;
+        var parity = parts.ElementAtOrDefault(2) switch
+        {
+            null or "N" => Parity.None,
+            "E" => Parity.Even,
+            "O" => Parity.Odd,
+            var other => throw new ArgumentException($"未知的校验 {other}，应为 N、E 或 O"),
+        };
+        return () =>
+        {
+            var port = new SerialPort(parts[0], baud, parity, 8, StopBits.One);
+            port.Open();
+            return new SerialPortAdapter(port);
+        };
     }
 }

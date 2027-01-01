@@ -3,6 +3,7 @@ using EssMonitor.Core.Models;
 using EssMonitor.Infrastructure.Alarms;
 using EssMonitor.Infrastructure.Can;
 using EssMonitor.Infrastructure.Control;
+using EssMonitor.Infrastructure.Modbus;
 using EssMonitor.Infrastructure.Pcs;
 using EssMonitor.Protocol.Pcs;
 using EssMonitor.Simulator;
@@ -41,7 +42,7 @@ public sealed class ProtectionTests : IAsyncLifetime
     {
         var logger = NullLogger.Instance;
         _station = new EssStation(SlcanBus.OverTcp("127.0.0.1", _simulator.CanPort, logger),
-            new PcsClient("127.0.0.1", _relay.Port, PcsRegisterMap.UnitId, logger), new AlarmEngine(), logger, _clock)
+            new PcsClient(new TcpModbusLink("127.0.0.1", _relay.Port), PcsRegisterMap.UnitId, logger), new AlarmEngine(), logger, _clock)
         {
             Watchdog = TimeSpan.FromSeconds(watchdogSeconds),
             StepTimeout = TimeSpan.FromSeconds(3),

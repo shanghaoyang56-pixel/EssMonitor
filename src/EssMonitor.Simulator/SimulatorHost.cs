@@ -6,6 +6,8 @@ using EssMonitor.Protocol.Meter;
 using EssMonitor.Protocol.Modbus;
 using EssMonitor.Protocol.Pcs;
 using NModbus;
+using NModbus.Data;
+using NModbus.IO;
 
 namespace EssMonitor.Simulator;
 
@@ -23,6 +25,9 @@ public sealed record SimulatorOptions
 
     /// <summary>并网点电表的 Modbus TCP 端口。</summary>
     public int MeterPort { get; init; } = 5021;
+
+    /// <summary>打开 RS485 总线；填写后 PCS 和电表同时也挂在这条总线上（Modbus RTU），网口照常可用。</summary>
+    public Func<IStreamResource>? OpenRs485 { get; init; }
 
     /// <summary>厂区负荷。</summary>
     public double LoadKw { get; init; } = 120;
@@ -53,6 +58,12 @@ public sealed record SimulatorOptions
 /// <summary>把物理模型、BMS（CAN）、PCS 和并网点电表（Modbus TCP）组装起来。命令行程序和集成测试共用。</summary>
 public sealed class SimulatorHost : IAsyncDisposable
 {
+    /// <summary>电表在 RS485 总线上的从站地址；PCS 用 1，同一条总线上不能重复。</summary>
+    public const byte Rs485MeterUnitId = 2;
+
+    private readonly SlaveDataStore _pcsData = new();
+    private readonly SlaveDataStore _meterData = new();
+    private IStreamResource? _rs485;
     private readonly SimulatorOptions _options;
     private readonly Action<string> _log;
     private readonly CancellationTokenSource _cts = new();
@@ -105,6 +116,12 @@ public sealed class SimulatorHost : IAsyncDisposable
         _tasks.Add(PlantLoopAsync(_cts.Token));
         _tasks.Add(MeterLoopAsync(_cts.Token));
         _tasks.Add(ModbusLoopAsync(_cts.Token));
+        if (_options.OpenRs485 is not null)
+        {
+            _rs485 = _options.OpenRs485();
+            _tasks.Add(Task.Factory.StartNew(() => ServeRs485(_rs485), TaskCreationOptions.LongRunning));
+            _log($"RS485：Modbus RTU，PCS 从站地址 {PcsRegisterMap.UnitId}，电表从站地址 {Rs485MeterUnitId}");
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -122,7 +139,20 @@ public sealed class SimulatorHost : IAsyncDisposable
             // 停止时的正常中断
         }
 
+        _rs485?.Dispose();
         _cts.Dispose();
+    }
+
+    /// <summary>和网口的从站共用同一份寄存器，所以走哪条路读写结果都一样。</summary>
+    private void ServeRs485(IStreamResource port)
+    {
+        var factory = new ModbusFactory();
+        port.ReadTimeout = 100; // 总线空闲时定期醒来检查是否该退出
+        port.WriteTimeout = 1000;
+        var network = factory.CreateSlaveNetwork(factory.CreateRtuTransport(port));
+        network.AddSlave(factory.CreateSlave(PcsRegisterMap.UnitId, _pcsData));
+        network.AddSlave(factory.CreateSlave(Rs485MeterUnitId, _meterData));
+        network.ListenAsync(_cts.Token).GetAwaiter().GetResult(); // NModbus 的串口监听是同步的，一直运行到取消
     }
 
     private async Task PlantLoopAsync(CancellationToken ct)
@@ -157,7 +187,7 @@ public sealed class SimulatorHost : IAsyncDisposable
     {
         var factory = new ModbusFactory();
         using var network = factory.CreateSlaveNetwork(_meterListener);
-        var slave = factory.CreateSlave(MeterRegisterMap.UnitId);
+        var slave = factory.CreateSlave(MeterRegisterMap.UnitId, _meterData);
         network.AddSlave(slave);
         var map = _options.MeterMap;
         Publish(slave, map, map.Encode(Site.GetMeter()));
@@ -184,7 +214,7 @@ public sealed class SimulatorHost : IAsyncDisposable
     {
         var factory = new ModbusFactory();
         using var network = factory.CreateSlaveNetwork(_modbusListener);
-        var slave = factory.CreateSlave(PcsRegisterMap.UnitId);
+        var slave = factory.CreateSlave(PcsRegisterMap.UnitId, _pcsData);
         network.AddSlave(slave);
         var registers = slave.DataStore.HoldingRegisters;
 

@@ -7,8 +7,8 @@ using NModbus;
 namespace EssMonitor.Infrastructure.Pcs;
 
 /// <summary>PCS 客户端：读测量区和控制区，写寄存器实现启停和功率设定。</summary>
-public sealed class PcsClient(string host, int port, byte unitId, ILogger logger, TimeProvider? time = null, PcsRegisterMap? map = null)
-    : ModbusDevice("PCS", host, port, unitId, logger, time)
+public sealed class PcsClient(ModbusLink link, byte unitId, ILogger logger, TimeProvider? time = null, PcsRegisterMap? map = null)
+    : ModbusDevice("PCS", link, unitId, logger, time)
 {
     private readonly PcsRegisterMap _map = map ?? PcsRegisterMap.BuiltIn;
 

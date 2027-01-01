@@ -7,8 +7,8 @@ using NModbus;
 namespace EssMonitor.Infrastructure.Meter;
 
 /// <summary>并网点电表客户端，只读。</summary>
-public sealed class MeterClient(string host, int port, byte unitId, ILogger logger, TimeProvider? time = null, MeterRegisterMap? map = null)
-    : ModbusDevice("电表", host, port, unitId, logger, time)
+public sealed class MeterClient(ModbusLink link, byte unitId, ILogger logger, TimeProvider? time = null, MeterRegisterMap? map = null)
+    : ModbusDevice("电表", link, unitId, logger, time)
 {
     private readonly MeterRegisterMap _map = map ?? MeterRegisterMap.BuiltIn;
     private volatile MeterSnapshot _snapshot = new();
