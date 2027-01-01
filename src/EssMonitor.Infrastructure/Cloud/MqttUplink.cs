@@ -60,6 +60,9 @@ public sealed class MqttUplink : IAsyncDisposable
 
     public TimeSpan RetryInterval { get; init; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>一条消息多久没有得到确认就断开重连。</summary>
+    public TimeSpan PublishTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
     public bool IsConnected => _client.IsConnected;
 
     public long Sent => Interlocked.Read(ref _sent);
@@ -228,7 +231,28 @@ public sealed class MqttUplink : IAsyncDisposable
     }
 
     private Task<MqttClientPublishResult> PublishStatusAsync(string status, CancellationToken ct) =>
-        _client.PublishStringAsync(Topic("status"), status, MqttQualityOfServiceLevel.AtLeastOnce, retain: true, ct);
+        PublishAsync(Topic("status"), status, retain: true, ct);
+
+    /// <summary>
+    /// 发布并等待确认。MQTTnet 在传了 ct 时不会自己超时：确认丢了而连接还在，就会一直等下去，后面的消息全部卡住。
+    /// 所以这里限时，超时后断开，由主循环重连并从这一条接着补传。
+    /// </summary>
+    private async Task<MqttClientPublishResult> PublishAsync(string topic, string payload, bool retain, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(PublishTimeout);
+        try
+        {
+            return await _client.PublishStringAsync(topic, payload, MqttQualityOfServiceLevel.AtLeastOnce, retain, timeout.Token);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or MqttCommunicationException && !ct.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            // 取消时 MQTTnet 抛的可能是它自己的超时异常，也可能是 OperationCanceledException。
+            using var closing = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await _client.DisconnectAsync(new MqttClientDisconnectOptions(), closing.Token);
+            throw new TimeoutException($"服务器 {PublishTimeout.TotalSeconds:0.#} 秒没有确认消息，已断开重连");
+        }
+    }
 
     private async Task SendPendingAsync(CancellationToken ct)
     {
@@ -239,7 +263,7 @@ public sealed class MqttUplink : IAsyncDisposable
             {
                 foreach (var (id, topic, payload) in batch)
                 {
-                    var result = await _client.PublishStringAsync(topic, payload, MqttQualityOfServiceLevel.AtLeastOnce, cancellationToken: ct);
+                    var result = await PublishAsync(topic, payload, retain: false, ct);
                     if (!result.IsSuccess)
                     {
                         throw new IOException($"服务器拒收：{result.ReasonCode}");
