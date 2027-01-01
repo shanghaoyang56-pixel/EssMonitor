@@ -5,7 +5,7 @@ using System.Text.Json;
 using EssMonitor.Core.Models;
 using EssMonitor.Infrastructure.Cloud;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using MQTTnet;
 using MQTTnet.Server;
 
@@ -18,7 +18,9 @@ public sealed class MqttUplinkTests : IAsyncLifetime
     private readonly string _dir = Directory.CreateTempSubdirectory("mqtt-test-").FullName;
     private readonly ConcurrentQueue<(string Topic, string Payload)> _received = new();
     private readonly int _port = FreePort();
+    private readonly ConcurrentQueue<string> _log = new();
     private MqttServer? _server;
+    private Func<InterceptingPublishEventArgs, Task>? _onPublish;
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -41,9 +43,10 @@ public sealed class MqttUplinkTests : IAsyncLifetime
     private MqttUplink CreateUplink(int capacity = 200_000)
     {
         var uplink = new MqttUplink(new MqttOptions { Enabled = true, Port = _port, StationId = "s1", IntervalSeconds = 5 },
-            new MqttOutbox(Path.Combine(_dir, "outbox.db")) { Capacity = capacity }, NullLogger.Instance)
+            new MqttOutbox(Path.Combine(_dir, "outbox.db")) { Capacity = capacity }, new ListLogger(_log))
         {
             RetryInterval = TimeSpan.FromMilliseconds(200),
+            PublishTimeout = TimeSpan.FromSeconds(3),
         };
         uplink.Start();
         return uplink;
@@ -54,10 +57,10 @@ public sealed class MqttUplinkTests : IAsyncLifetime
         var factory = new MqttFactory();
         _server = factory.CreateMqttServer(factory.CreateServerOptionsBuilder()
             .WithDefaultEndpoint().WithDefaultEndpointBoundIPAddress(IPAddress.Loopback).WithDefaultEndpointBoundIPV6Address(IPAddress.None).WithDefaultEndpointPort(_port).Build());
-        _server.InterceptingPublishAsync += e =>
+        _server.InterceptingPublishAsync += async e =>
         {
             _received.Enqueue((e.ApplicationMessage.Topic, e.ApplicationMessage.ConvertPayloadToString()));
-            return Task.CompletedTask;
+            await (_onPublish?.Invoke(e) ?? Task.CompletedTask);
         };
         await _server.StartAsync();
     }
@@ -75,14 +78,15 @@ public sealed class MqttUplinkTests : IAsyncLifetime
     private static EssSample Sample(int seconds) =>
         new(T0.AddSeconds(seconds), 790.52, -45.6, 55.5, -36, -36.6, 3312, 3301, 28, 25, "Running", 123.4, 98.7);
 
+    /// <summary>收到的遥测时间戳，按首次收到的顺序。QoS 1 允许重复投递，所以和云端一样先去重。</summary>
     private List<long> TelemetryTimes() => _received.Where(m => m.Topic == "ess/s1/telemetry")
-        .Select(m => JsonDocument.Parse(m.Payload).RootElement.GetProperty("ts").GetInt64()).ToList();
+        .Select(m => JsonDocument.Parse(m.Payload).RootElement.GetProperty("ts").GetInt64()).Distinct().ToList();
 
-    private static async Task WaitAsync(Func<bool> condition, string what)
+    private async Task WaitAsync(Func<bool> condition, string what)
     {
         for (var i = 0; !condition(); i++)
         {
-            Assert.True(i < 300, $"等待超时：{what}");
+            Assert.True(i < 300, $"等待超时：{what}。收到 {_received.Count} 条，遥测去重后 {TelemetryTimes().Count} 条；日志：{string.Join(" | ", _log.TakeLast(8))}");
             await Task.Delay(50);
         }
     }
@@ -102,7 +106,7 @@ public sealed class MqttUplinkTests : IAsyncLifetime
 
         Assert.Equal(("ess/s1/status", "online"), _received.First());
         Assert.Equal([0, 5000, 10000], TelemetryTimes().Select(t => t - T0.ToUnixTimeMilliseconds()));
-        var alarm = _received.Single(m => m.Topic == "ess/s1/alarm").Payload;
+        var alarm = _received.First(m => m.Topic == "ess/s1/alarm").Payload;
         Assert.Contains("\"code\":\"CELL_OV_2\"", alarm);
         Assert.Contains("单体过压", alarm);
     }
@@ -127,7 +131,26 @@ public sealed class MqttUplinkTests : IAsyncLifetime
         await WaitAsync(() => TelemetryTimes().Count == 300 && restarted.Pending == 0, "补传");
         var times = TelemetryTimes();
         Assert.Equal(times.Order(), times);
-        Assert.Equal(300, times.Distinct().Count());
+    }
+
+    /// <summary>连接还在，但服务器漏掉一条消息的确认：不能一直等下去，要重连后接着补传。</summary>
+    [Fact]
+    public async Task ResendsWhenAnAcknowledgementNeverArrives()
+    {
+        var swallowed = 0;
+        _onPublish = e => e.ApplicationMessage.Topic.EndsWith("telemetry") && Interlocked.Increment(ref swallowed) == 3
+            ? Task.Delay(Timeout.Infinite, e.CancellationToken)
+            : Task.CompletedTask;
+        await StartServerAsync();
+        await using var uplink = CreateUplink();
+        for (var i = 0; i < 6; i++)
+        {
+            uplink.Post(Sample(i * 5));
+        }
+
+        await WaitAsync(() => TelemetryTimes().Count == 6 && uplink.Pending == 0, "补传");
+        Assert.Equal(TelemetryTimes().Order(), TelemetryTimes());
+        Assert.Equal(7, _received.Count(m => m.Topic == "ess/s1/telemetry")); // 没确认的那条重发了一次
     }
 
     [Fact]
@@ -144,7 +167,7 @@ public sealed class MqttUplinkTests : IAsyncLifetime
         await WaitAsync(() => uplink is { IsConnected: false, Pending: 2 }, "断线缓存");
 
         await StartServerAsync();
-        await WaitAsync(() => TelemetryTimes().Distinct().Count() == 3 && uplink.Pending == 0, "恢复补传");
+        await WaitAsync(() => TelemetryTimes().Count == 3 && uplink.Pending == 0, "恢复补传");
     }
 
     [Fact]
@@ -159,5 +182,15 @@ public sealed class MqttUplinkTests : IAsyncLifetime
         Assert.Equal(10, remaining.Count);
         Assert.Equal("a", remaining[0].Payload);
         Assert.Equal("29", remaining[^1].Payload);
+    }
+
+    private sealed class ListLogger(ConcurrentQueue<string> log) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            log.Enqueue(formatter(state, exception));
     }
 }
