@@ -433,7 +433,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private async Task<bool> LeaveRunningDeviceAsync()
     {
-        switch (_dialogs.AskYesNoCancel("储能柜正在运行。\n\n是：先停机再断开\n否：直接断开（PCS 收不到心跳，超过看门狗时限后会自行停机）"))
+        switch (_dialogs.Ask("储能柜正在运行", "建议先停机再断开。直接断开时，PCS 收不到心跳，超过看门狗时限后会自行停机。", "先停机再断开", "直接断开"))
         {
             case null:
                 return false;

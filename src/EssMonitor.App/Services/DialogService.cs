@@ -1,4 +1,5 @@
 using System.Windows;
+using EssMonitor.App.Views;
 using Microsoft.Win32;
 
 namespace EssMonitor.App.Services;
@@ -6,10 +7,8 @@ namespace EssMonitor.App.Services;
 /// <summary>对话框抽象：ViewModel 不直接依赖具体的 WPF 窗口。</summary>
 public interface IDialogService
 {
-    bool Confirm(string message);
-
-    /// <summary>是 / 否 / 取消，取消返回 null。</summary>
-    bool? AskYesNoCancel(string message);
+    /// <summary>二选一，可以取消。选 yes 返回 true，选 no 返回 false，取消返回 null。</summary>
+    bool? Ask(string heading, string detail, string yes, string no);
 
     string? SaveFile(string filter, string defaultFileName);
 
@@ -18,16 +17,12 @@ public interface IDialogService
 
 public sealed class DialogService : IDialogService
 {
-    public bool Confirm(string message) =>
-        MessageBox.Show(message, "请确认", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK;
-
-    public bool? AskYesNoCancel(string message) =>
-        MessageBox.Show(message, "请确认", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning) switch
-        {
-            MessageBoxResult.Yes => true,
-            MessageBoxResult.No => false,
-            _ => null,
-        };
+    public bool? Ask(string heading, string detail, string yes, string no)
+    {
+        var dialog = new ConfirmDialog(heading, detail, yes, no) { Owner = Application.Current.MainWindow };
+        dialog.ShowDialog();
+        return dialog.Answer;
+    }
 
     public string? SaveFile(string filter, string defaultFileName)
     {

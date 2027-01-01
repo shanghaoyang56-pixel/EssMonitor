@@ -24,10 +24,11 @@ public static class Theme
         (_colors, IsDark) = (colors, dark);
 
         var theme = dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
-        ApplicationThemeManager.Apply(theme, WindowBackdropType.None, updateAccent: false);
+        // 先定强调色再换主题：控件的画刷在载入主题时取强调色，反过来会留着旧主题的蓝。
         // 四档强调色都用同一个蓝：库自己推算的深色版本接近白色，主按钮不醒目。
         var accent = Color("PrimaryBrush");
         ApplicationAccentColorManager.Apply(accent, accent, accent, accent);
+        ApplicationThemeManager.Apply(theme, WindowBackdropType.None, updateAccent: false);
         Changed?.Invoke();
     }
 

@@ -85,9 +85,21 @@ public static class DemoRunner
             await CaptureTabsAsync(window, directory, "",
                 ["overview", "cells", "cell-analysis", "alarms", "schedule", "energy", "history", "can", "settings"]);
 
+            // 运行中断开或关窗口都要先确认；取消后设备继续运行。
+            CancelNextDialog(Path.Combine(directory, "confirm-disconnect.png"));
+            await vm.DisconnectCommand.ExecuteAsync(null);
+
             // 再切到浅色主题截一张，顺便验证运行中切换主题。
             vm.ToggleThemeCommand.Execute(null);
             await CaptureTabsAsync(window, directory, "light-", ["overview", "cells"]);
+
+            CancelNextDialog(Path.Combine(directory, "confirm-close.png"));
+            window.Close();
+            await Task.Delay(500);
+            if (!vm.IsConnected || vm.State != StationState.Running || !window.IsVisible)
+            {
+                throw new InvalidOperationException("取消确认框后，设备或窗口没有保持原状");
+            }
 
             await vm.StopCommand.ExecuteAsync(null);
             await WaitAsync(() => vm.State == StationState.Stopped, "停机");
@@ -135,6 +147,16 @@ public static class DemoRunner
             await Task.Delay(1500);
             Capture(window, Path.Combine(directory, $"{prefix}{names[i]}.png"));
         }
+    }
+
+    /// <summary>等确认框出现后截图，再按取消关掉。确认框会挡住调用它的代码，所以要提前安排。</summary>
+    private static async void CancelNextDialog(string path)
+    {
+        ConfirmDialog? dialog = null;
+        await WaitAsync(() => (dialog = Application.Current.Windows.OfType<ConfirmDialog>().FirstOrDefault(d => d.IsLoaded)) is not null, "确认框");
+        await Task.Delay(300);
+        Capture(dialog!, path);
+        dialog!.Close();
     }
 
     private static async Task WaitAsync(Func<bool> condition, string what, int seconds = 20)
