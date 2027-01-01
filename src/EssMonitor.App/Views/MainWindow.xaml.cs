@@ -1,10 +1,11 @@
 using System.ComponentModel;
 using System.Windows;
 using EssMonitor.App.ViewModels;
+using Wpf.Ui.Controls;
 
 namespace EssMonitor.App.Views;
 
-public partial class MainWindow : Window
+public partial class MainWindow : FluentWindow
 {
     private readonly MainViewModel _viewModel;
     private bool _closing;
@@ -16,8 +17,8 @@ public partial class MainWindow : Window
         DataContext = _viewModel = viewModel;
 
         // 图表控件只能在 View 里操作：ViewModel 推数据，这里负责画。
-        viewModel.SamplesArrived += LiveCharts.Append;
-        viewModel.ChartsResetRequested += LiveCharts.Clear;
+        viewModel.SamplesArrived += Overview.Charts.Append;
+        viewModel.ChartsResetRequested += Overview.Charts.Clear;
         viewModel.CellAnalysis.CellSelected += CellChart.Show;
         viewModel.Energy.Loaded += EnergyBars.Show;
         viewModel.History.Loaded += HistoryCharts.Load;

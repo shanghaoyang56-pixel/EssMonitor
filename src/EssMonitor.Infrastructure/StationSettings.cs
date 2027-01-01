@@ -44,6 +44,9 @@ public sealed record StationSettings
     public GridOptions Grid { get; init; } = new();
     public MqttOptions Mqtt { get; init; } = new();
     public AlarmThresholds Thresholds { get; init; } = new();
+    /// <summary>界面用深色还是浅色主题。</summary>
+    public bool DarkTheme { get; init; } = true;
+
     public IReadOnlyList<TariffSegment> Tariff { get; init; } = TariffPlan.Default.Segments;
     public IReadOnlyList<ScheduleSegment> Schedule { get; init; } = PowerSchedule.Default.Segments;
 

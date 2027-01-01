@@ -65,6 +65,7 @@ public partial class App : Application
             })
             .Build();
 
+        Theme.Apply(_host.Services.GetRequiredService<SettingsStore>().Load().DarkTheme);
         _host.Services.GetRequiredService<EssRecorder>().Start();
         var window = _host.Services.GetRequiredService<MainWindow>();
         MainWindow = window;

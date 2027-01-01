@@ -1,3 +1,4 @@
+using EssMonitor.App.Services;
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
 using ScottPlot;
@@ -8,16 +9,30 @@ namespace EssMonitor.App.Views;
 /// <summary>单节电芯的历史电压，叠加全部电芯的平均值作参照，偏差一眼可见。</summary>
 public sealed class CellHistoryChart : WpfPlot
 {
+    private Action _redraw;
+
+    public CellHistoryChart()
+    {
+        _redraw = () => ChartStyle.Apply(Plot, "单体电压 (mV)"); // 还没有数据时的空图
+        _redraw();
+        Theme.Changed += () =>
+        {
+            _redraw();
+            Refresh();
+        };
+    }
+
     public void Show(IReadOnlyList<CellSample> samples, int cell)
     {
+        _redraw = () => Show(samples, cell); // 换主题时用同样的数据重画
         Plot.Clear();
         if (samples.Count > 0)
         {
             var x = samples.Select(s => s.Time.LocalDateTime.ToOADate()).ToArray();
             var average = samples.Select(s => s.CellsMv.Average(c => (double)c)).ToArray();
             var values = samples.Select(s => (double)s.CellsMv[cell]).ToArray();
-            Add(x, average, "全部平均", Color.FromHex("#8A97A6"));
-            Add(x, values, PackLayout.DescribeCell(cell), Color.FromHex("#D9552C"));
+            Add(x, average, "全部平均", ChartStyle.Muted);
+            Add(x, values, PackLayout.DescribeCell(cell), ChartStyle.Orange);
 
             var low = Math.Min(average.Min(), values.Min());
             var high = Math.Max(average.Max(), values.Max());
@@ -31,9 +46,7 @@ public sealed class CellHistoryChart : WpfPlot
             };
         }
 
-        Plot.Title($"{PackLayout.DescribeCell(cell)} 电压 (mV)", 13);
-        Plot.Font.Set(ChartFont.Name);
-        Plot.Legend.FontName = ChartFont.Name;
+        ChartStyle.Apply(Plot, $"{PackLayout.DescribeCell(cell)} 电压 (mV)");
         Plot.ShowLegend(Alignment.UpperRight);
         Refresh();
     }

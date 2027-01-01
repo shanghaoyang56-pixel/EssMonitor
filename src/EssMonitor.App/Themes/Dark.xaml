@@ -1,0 +1,28 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 两份主题的键必须一致；界面和图表的颜色都从这里取 -->
+    <SolidColorBrush x:Key="PageBrush" Color="#0E1420" />
+    <SolidColorBrush x:Key="NavBrush" Color="#0A101A" />
+    <SolidColorBrush x:Key="CardBrush" Color="#161E2C" />
+    <SolidColorBrush x:Key="SubtleBrush" Color="#1E293A" />
+    <SolidColorBrush x:Key="LineBrush" Color="#253145" />
+    <SolidColorBrush x:Key="TextBrush" Color="#E6ECF5" />
+    <SolidColorBrush x:Key="MutedBrush" Color="#8C9BB0" />
+    <SolidColorBrush x:Key="PrimaryBrush" Color="#4C94FF" />
+    <SolidColorBrush x:Key="PrimarySoftBrush" Color="#1C3152" />
+    <SolidColorBrush x:Key="GoodBrush" Color="#34C98E" />
+    <SolidColorBrush x:Key="GoodSoftBrush" Color="#153B33" />
+    <SolidColorBrush x:Key="WarnBrush" Color="#F2A53A" />
+    <SolidColorBrush x:Key="BadBrush" Color="#F4646A" />
+    <SolidColorBrush x:Key="BadSoftBrush" Color="#40202A" />
+    <SolidColorBrush x:Key="CyanBrush" Color="#38C5E6" />
+    <SolidColorBrush x:Key="OrangeBrush" Color="#F5A742" />
+
+    <!-- 电芯热力图：偏低、正常、偏高 -->
+    <Color x:Key="CellLowColor">#3A7BDB</Color>
+    <Color x:Key="CellMiddleColor">#215443</Color>
+    <Color x:Key="CellHighColor">#D8603A</Color>
+    <LinearGradientBrush x:Key="CellScaleBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#3A7BDB" Offset="0" /><GradientStop Color="#215443" Offset="0.5" /><GradientStop Color="#D8603A" Offset="1" />
+    </LinearGradientBrush>
+</ResourceDictionary>
