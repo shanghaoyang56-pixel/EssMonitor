@@ -8,6 +8,8 @@ using EssMonitor.Infrastructure.Cloud;
 using EssMonitor.Infrastructure.Control;
 using EssMonitor.Infrastructure.Storage;
 using EssMonitor.Protocol.Bms;
+using EssMonitor.Protocol.Meter;
+using EssMonitor.Protocol.Pcs;
 
 namespace EssMonitor.App.ViewModels;
 
@@ -26,6 +28,8 @@ public sealed partial class ThresholdRow(string name, string unit, double value,
 /// <summary>连接参数、SOC 范围和告警阈值。保存后下次连接生效；阈值、SOC 范围和并网点限值立即生效。</summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
+    private const string MapFilter = "寄存器表|*.json|所有文件|*.*";
+
     private readonly SettingsStore _store;
     private readonly IDialogService _dialogs;
 
@@ -37,7 +41,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         var s = store.Load();
         (_useSerialCan, _canHost, _canPort, _serialPort, _baudRate) = (s.UseSerialCan, s.CanHost, s.CanPort, s.SerialPort, s.BaudRate);
         (_pcsHost, _pcsPort, _pcsUnitId, _minSoc, _maxSoc) = (s.PcsHost, s.PcsPort, s.PcsUnitId, s.MinSoc, s.MaxSoc);
-        (_dbcFile, _watchdogSeconds, _retentionDays) = (s.DbcFile, s.WatchdogSeconds, s.RetentionDays);
+        (_dbcFile, _pcsMapFile, _meterMapFile) = (s.DbcFile, s.PcsMapFile, s.Grid.MeterMapFile);
+        (_watchdogSeconds, _retentionDays) = (s.WatchdogSeconds, s.RetentionDays);
         var m = s.Mqtt;
         (_mqttEnabled, _mqttHost, _mqttPort, _mqttUseTls) = (m.Enabled, m.Host, m.Port, m.UseTls);
         (_mqttUserName, _mqttStationId, _mqttInterval) = (m.UserName, m.StationId, m.IntervalSeconds);
@@ -112,6 +117,20 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public string DbcText => DbcFile.Length == 0 ? "内置 bms.dbc" : DbcFile;
 
+    /// <summary>外部 PCS 寄存器表，空为内置。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PcsMapText))]
+    private string _pcsMapFile;
+
+    public string PcsMapText => PcsMapFile.Length == 0 ? "内置" : PcsMapFile;
+
+    /// <summary>外部电表寄存器表，空为内置。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MeterMapText))]
+    private string _meterMapFile;
+
+    public string MeterMapText => MeterMapFile.Length == 0 ? "内置" : MeterMapFile;
+
     [ObservableProperty]
     private int _watchdogSeconds;
 
@@ -176,10 +195,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         UseSerialCan = UseSerialCan, CanHost = CanHost.Trim(), CanPort = CanPort, SerialPort = SerialPort, BaudRate = BaudRate,
         PcsHost = PcsHost.Trim(), PcsPort = PcsPort, PcsUnitId = PcsUnitId, MinSoc = MinSoc, MaxSoc = MaxSoc,
-        DbcFile = DbcFile, WatchdogSeconds = WatchdogSeconds, RetentionDays = RetentionDays,
+        DbcFile = DbcFile, PcsMapFile = PcsMapFile, WatchdogSeconds = WatchdogSeconds, RetentionDays = RetentionDays,
         Grid = new GridOptions
         {
             Enabled = MeterEnabled, MeterHost = MeterHost.Trim(), MeterPort = MeterPort, MeterUnitId = MeterUnitId,
+            MeterMapFile = MeterMapFile,
             PreventExport = PreventExport, DemandLimitKw = DemandLimitKw, MarginKw = GridMarginKw,
         },
         Mqtt = new MqttOptions
@@ -191,27 +211,57 @@ public sealed partial class SettingsViewModel : ObservableObject
     };
 
     [RelayCommand]
-    private void BrowseDbc()
+    private void BrowseDbc() => Browse("DBC", "DBC 文件|*.dbc|所有文件|*.*", path =>
     {
-        if (_dialogs.OpenFile("DBC 文件|*.dbc|所有文件|*.*") is not { } path)
+        BmsProtocol.LoadExternal(path);
+        DbcFile = path;
+        return "";
+    });
+
+    [RelayCommand]
+    private void BrowsePcsMap() => Browse("PCS 寄存器表", MapFilter, path =>
+    {
+        var map = PcsRegisterMap.Load(path);
+        PcsMapFile = path;
+        return map.HasWatchdog ? "" : "。注意：没有心跳，上位机断开后 PCS 不会自行停机";
+    });
+
+    [RelayCommand]
+    private void BrowseMeterMap() => Browse("电表寄存器表", MapFilter, path =>
+    {
+        MeterRegisterMap.Load(path);
+        MeterMapFile = path;
+        return "";
+    });
+
+    /// <summary>选中时就检查，不等到连接设备才发现有问题。</summary>
+    /// <param name="use">检查并采用这个文件，返回附加提示。</param>
+    private void Browse(string what, string filter, Func<string, string> use)
+    {
+        if (_dialogs.OpenFile(filter) is not { } path)
         {
             return;
         }
 
         try
         {
-            BmsProtocol.LoadExternal(path); // 选中时就检查，不等到连接设备才发现缺信号
-            DbcFile = path;
-            (Message, HasError) = ("DBC 检查通过，保存后下次连接生效", false);
+            var note = use(path);
+            (Message, HasError) = ($"{what}检查通过，保存后下次连接生效{note}", false);
         }
         catch (Exception ex) when (ex is FormatException or System.IO.IOException or UnauthorizedAccessException)
         {
-            (Message, HasError) = ($"DBC 不可用：{ex.Message}", true);
+            (Message, HasError) = ($"{what}不可用：{ex.Message}", true);
         }
     }
 
     [RelayCommand]
     private void ResetDbc() => DbcFile = "";
+
+    [RelayCommand]
+    private void ResetPcsMap() => PcsMapFile = "";
+
+    [RelayCommand]
+    private void ResetMeterMap() => MeterMapFile = "";
 
     [RelayCommand]
     private void Save()

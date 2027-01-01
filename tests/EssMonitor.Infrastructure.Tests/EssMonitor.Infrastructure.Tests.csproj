@@ -25,4 +25,8 @@
     <ProjectReference Include="..\..\src\EssMonitor.Simulator\EssMonitor.Simulator.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\..\docs\maps\*.json" LinkBase="maps" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

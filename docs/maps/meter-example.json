@@ -1,0 +1,9 @@
+{
+  // 虚构的例子，不是任何厂家的真实点表。
+  "name": "示例电表",
+  "readFunction": 4,
+  "points": {
+    "Power": { "address": 52, "type": "Float32", "scale": 0.001 },   // 单位 W
+    "ImportedEnergy": { "address": 72, "type": "Float32" }
+  }
+}

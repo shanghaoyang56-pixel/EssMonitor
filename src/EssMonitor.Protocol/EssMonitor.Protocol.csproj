@@ -9,6 +9,8 @@
   <ItemGroup>
     <ProjectReference Include="..\EssMonitor.Core\EssMonitor.Core.csproj" />
     <EmbeddedResource Include="Bms\bms.dbc" LogicalName="bms.dbc" />
+    <EmbeddedResource Include="Pcs\pcs.json" LogicalName="pcs.json" />
+    <EmbeddedResource Include="Meter\meter.json" LogicalName="meter.json" />
   </ItemGroup>
 
 </Project>

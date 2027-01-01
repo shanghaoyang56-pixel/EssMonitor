@@ -24,4 +24,8 @@
     <ProjectReference Include="..\..\src\EssMonitor.Protocol\EssMonitor.Protocol.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\..\docs\maps\*.json" LinkBase="maps" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

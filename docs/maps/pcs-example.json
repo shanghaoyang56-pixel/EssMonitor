@@ -1,0 +1,24 @@
+{
+  // 虚构的例子，不是任何厂家的真实点表。用来演示各种写法，测试里也会用它跑通整个流程。
+  "name": "示例 PCS",
+  "readFunction": 4,        // 测量点在输入寄存器
+  "writeFunction": 16,      // 只支持写多个寄存器
+  "maxGap": 0,
+  "points": {
+    "RunState": { "address": 1000 },
+    "ActivePower": { "address": 1010, "type": "Float32", "scale": -0.001, "lowWordFirst": true },   // 单位 W，充电为正，所以系数取负
+    "GridVoltage": { "address": 1020, "type": "Float32" },
+    "GridFrequency": { "address": 1022, "type": "Float32" },
+    "FaultCode": { "address": 1030, "type": "UInt32" },
+    "RunCommand": { "address": 2000 },
+    "PowerSetpoint": { "address": 2010, "type": "Int32", "scale": -0.001, "lowWordFirst": true },
+    "FaultReset": { "address": 2020 },
+    "Heartbeat": { "address": 2030 },
+    "WatchdogTimeout": { "address": 2031 }
+  },
+  "runStates": { "17": "Stopped", "34": "Running", "35": "Running", "51": "Fault" },
+  "startValue": 170,
+  "stopValue": 85,
+  "resetValue": 1,
+  "watchdogTripCode": 70001
+}

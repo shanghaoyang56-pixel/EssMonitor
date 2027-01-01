@@ -592,6 +592,22 @@
                                 </Border>
                                 <Border Style="{StaticResource Card}">
                                     <StackPanel>
+                                        <TextBlock Text="Modbus 寄存器表" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="更换 PCS 或电表时，按说明书写一份 JSON 即可，不用改代码。" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                                        <TextBlock Margin="0,8,0,4" TextWrapping="Wrap"><Run Text="PCS：" /><Run Text="{Binding PcsMapText, Mode=OneWay}" FontWeight="SemiBold" /></TextBlock>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="选择文件" Command="{Binding BrowsePcsMapCommand}" />
+                                            <Button Content="恢复内置" Command="{Binding ResetPcsMapCommand}" />
+                                        </StackPanel>
+                                        <TextBlock Margin="0,8,0,4" TextWrapping="Wrap"><Run Text="电表：" /><Run Text="{Binding MeterMapText, Mode=OneWay}" FontWeight="SemiBold" /></TextBlock>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="选择文件" Command="{Binding BrowseMeterMapCommand}" />
+                                            <Button Content="恢复内置" Command="{Binding ResetMeterMapCommand}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
                                         <TextBlock Text="并网点电表（Modbus TCP）" Style="{StaticResource SectionTitle}" />
                                         <CheckBox Content="已接电表，按负荷限制充放电功率" IsChecked="{Binding MeterEnabled}" Margin="0,0,0,6" />
                                         <Grid IsEnabled="{Binding MeterEnabled}">
