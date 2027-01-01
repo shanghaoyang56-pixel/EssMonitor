@@ -85,6 +85,10 @@ public static class DemoRunner
             await CaptureTabsAsync(window, directory, "",
                 ["overview", "cells", "cell-analysis", "alarms", "schedule", "energy", "history", "can", "settings"]);
 
+            // 再切到浅色主题截一张，顺便验证运行中切换主题。
+            vm.ToggleThemeCommand.Execute(null);
+            await CaptureTabsAsync(window, directory, "light-", ["overview", "cells"]);
+
             await vm.StopCommand.ExecuteAsync(null);
             await WaitAsync(() => vm.State == StationState.Stopped, "停机");
         }
@@ -151,6 +155,7 @@ public static class DemoRunner
     private static void Capture(Window window, string path)
     {
         var content = (FrameworkElement)window.Content;
+        content.UpdateLayout(); // 数据刚刷新、还没重新布局时，直接渲染会缺内容
         var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(content);
         var encoder = new PngBitmapEncoder();

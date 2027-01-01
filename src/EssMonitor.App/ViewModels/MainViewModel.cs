@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using EssMonitor.App.Services;
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
+using EssMonitor.Infrastructure;
 using EssMonitor.Infrastructure.Can;
 using EssMonitor.Infrastructure.Cloud;
 using EssMonitor.Infrastructure.Control;
@@ -44,6 +45,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ILoggerFactory _loggers;
     private readonly EssRecorder _recorder;
     private readonly IDialogService _dialogs;
+    private readonly SettingsStore _store;
     private readonly DispatcherTimer _timer;
     private readonly ConcurrentQueue<AlarmEvent> _alarmQueue = new();
     private readonly ConcurrentQueue<OperationLog> _operationQueue = new();
@@ -57,12 +59,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     public MainViewModel(ILoggerFactory loggers, EssRecorder recorder, IDialogService dialogs, CellsViewModel cells,
         CanTraceViewModel canTrace, ScheduleViewModel schedule, SettingsViewModel settings, HistoryViewModel history,
-        CellAnalysisViewModel cellAnalysis, EnergyViewModel energy, EssRepository repository)
+        CellAnalysisViewModel cellAnalysis, EnergyViewModel energy, EssRepository repository, SettingsStore store)
     {
         (_loggers, _recorder, _dialogs) = (loggers, recorder, dialogs);
         (Cells, CanTrace, Schedule, Settings, History) = (cells, canTrace, schedule, settings, history);
 
-        (CellAnalysis, Energy) = (cellAnalysis, energy);
+        (CellAnalysis, Energy, _store) = (cellAnalysis, energy, store);
         _recorder.RetentionDays = settings.RetentionDays;
         _databasePath = repository.DatabasePath;
         ApplyMqtt(settings.Build().Mqtt);
@@ -139,6 +141,24 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private string _meterText = "—";
+
+    /// <summary>能量流图上的电网节点。没接电表时不知道取电功率，改为显示电网电压。</summary>
+    [ObservableProperty]
+    private string _gridNodeTitle = "电网";
+
+    [ObservableProperty]
+    private string _gridNodeText = "—";
+
+    [ObservableProperty]
+    private string _loadText = "—";
+
+    /// <summary>电网到负荷的流向：1 取电，-1 倒送，0 没有功率或不知道。</summary>
+    [ObservableProperty]
+    private int _gridFlow;
+
+    /// <summary>负荷到储能的流向：1 充电，-1 放电，0 待机或不知道。</summary>
+    [ObservableProperty]
+    private int _batteryFlow;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsManual))]
@@ -242,6 +262,13 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>已得到云平台确认的消息数。</summary>
     public long UplinkSent => _uplink?.Sent ?? 0;
+
+    [RelayCommand]
+    private void ToggleTheme()
+    {
+        Theme.Apply(!Theme.IsDark);
+        _store.Save(_store.Load() with { DarkTheme = Theme.IsDark });
+    }
 
     /// <summary>演示模式用：缩短单体电压的记录间隔。</summary>
     public TimeSpan? CellSampleInterval { get; set; }
@@ -429,6 +456,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         (IsConnected, IsReady, BmsOnline, PcsOnline) = (false, false, false, false);
         (HasMeter, MeterOnline, MeterText) = (false, false, "—");
+        (GridFlow, BatteryFlow) = (0, 0);
         (State, HasCriticalAlarm, StatusBar) = (StationState.Stopped, false, "未连接");
         ActiveAlarms.Clear();
     }
@@ -477,6 +505,7 @@ public sealed partial class MainViewModel : ObservableObject
         DispatchText = $"期望 {Describe(view.RequestedKw)}，实际下发 {Describe(view.DispatchedKw)}" +
                        (view.LimitReason is { } reason ? $"\n已限制：{reason}" : "");
         UpdateMeasurements(view);
+        UpdateFlow(view);
         DrainQueues(view);
 
         if (_tick++ % 3 == 0)
@@ -522,6 +551,23 @@ public sealed partial class MainViewModel : ObservableObject
         MeterText = view.Meter is not { } m ? "电表离线"
             : $"{(m.PowerKw < 0 ? "倒送" : "取电")} {Math.Abs(m.PowerKw):0.0} kW" + (view.LoadKw is { } load ? $"    负荷 {load:0.0} kW" : "") +
               $"\n累计取电 {Format(m.ImportedKwh, "0.0")} / 倒送 {Format(m.ExportedKwh, "0.0")} kWh";
+    }
+
+    /// <summary>能量流图。功率小于 0.5 kW 按没有处理，避免方向来回跳。</summary>
+    private void UpdateFlow(StationView view)
+    {
+        BatteryFlow = view.Bms is { } b ? -Direction(b.PowerKw) : 0;
+        GridFlow = view.Meter is { } meter ? Direction(meter.PowerKw) : 0;
+        LoadText = view.LoadKw is { } load ? $"{load:0.0} kW" : "—";
+        (GridNodeTitle, GridNodeText) = view switch
+        {
+            { Meter: { } m } => (m.PowerKw < 0 ? "电网 倒送" : "电网 取电", $"{Math.Abs(m.PowerKw):0.0} kW"),
+            { HasMeter: true } => ("电网", "电表离线"),
+            { Pcs: { } p } => ("电网电压", $"{Format(p.GridVoltage, "0.0")} V"),
+            _ => ("电网", "—"),
+        };
+
+        static int Direction(double kw) => kw > 0.5 ? 1 : kw < -0.5 ? -1 : 0;
     }
 
     /// <summary>设备没有提供的测量值是 NaN，显示成 --。</summary>

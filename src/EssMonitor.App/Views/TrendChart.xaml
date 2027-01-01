@@ -1,0 +1,28 @@
+<UserControl x:Class="EssMonitor.App.Views.TrendChart"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sp="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF">
+    <Border Style="{StaticResource Card}" Margin="0" Padding="14,10,8,4">
+        <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,8,0">
+                <ItemsControl x:Name="Legend" DockPanel.Dock="Right">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" Margin="14,0,0,0">
+                                <Border Width="8" Height="8" CornerRadius="4" Background="{Binding Brush}" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,0,5,0" />
+                                <TextBlock Text="{Binding Value}" Foreground="{DynamicResource TextBrush}" FontSize="12" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="TitleText" FontWeight="SemiBold" />
+            </DockPanel>
+            <Grid>
+                <sp:WpfPlot x:Name="Plot" />
+                <TextBlock x:Name="EmptyText" Text="暂无数据" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+        </DockPanel>
+    </Border>
+</UserControl>

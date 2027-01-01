@@ -22,6 +22,7 @@
 - **电量收益**：按天统计充放电量、综合效率和分时电价下的峰谷收益
 - **云平台上报（MQTT）**：断网时缓存在本地，恢复后按顺序补传；用遗嘱消息标识站点离线
 - **历史**：SQLite 存储采样、告警和操作记录，支持按时间查询、导出 CSV 和自动清理过期数据
+- **能量流图**：总览页用动画显示电网、厂区负荷和储能之间的功率流向
 - **CAN 报文页**：按 ID 汇总收发报文，显示周期、原始数据和 DBC 解析结果；可录制为 ASC 文件，用 CANoe、CANalyzer 等工具打开
 
 | 电芯 | 过压保护停机 |
@@ -31,6 +32,10 @@
 | ![收益](docs/images/energy.png) | ![一致性](docs/images/cell-analysis.png) |
 | **削峰填谷计划** | **CAN 报文** |
 | ![计划](docs/images/schedule.png) | ![CAN](docs/images/can.png) |
+
+界面有深色和浅色两种主题，点左下角切换，下次启动时保持：
+
+![浅色主题](docs/images/overview-light.png)
 
 ## 快速开始
 
@@ -47,7 +52,7 @@ dotnet run --project src/EssMonitor.Simulator -- --speed 60 --mqtt 1883
 dotnet run --project src/EssMonitor.App
 ```
 
-点“连接”，两个状态灯变绿后点“启动”，填入功率（放电为正，充电为负）后点“下发”。
+点“连接”，左下角 BMS 和 PCS 显示“在线”后点“启动”，填入功率（放电为正，充电为负）后点“下发”。
 
 ### 演示防逆流
 
@@ -160,7 +165,7 @@ dotnet test
 
 ## 技术栈
 
-C# 12 / .NET 8、WPF、CommunityToolkit.Mvvm、ScottPlot、NModbus、MQTTnet、SQLite + Dapper、Serilog、xUnit
+C# 12 / .NET 8、WPF、WPF-UI（Fluent 风格控件）、CommunityToolkit.Mvvm、ScottPlot、NModbus、MQTTnet、SQLite + Dapper、Serilog、xUnit
 
 ## 许可证
 

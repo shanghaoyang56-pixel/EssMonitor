@@ -1,5 +1,6 @@
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using EssMonitor.App.Services;
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
 
@@ -14,7 +15,7 @@ public sealed partial class CellItem(int index) : ObservableObject
     private string _voltage = "—";
 
     [ObservableProperty]
-    private Brush _background = Brushes.WhiteSmoke;
+    private Brush? _background;
 
     [ObservableProperty]
     private string _toolTip = PackLayout.DescribeCell(index);
@@ -38,7 +39,17 @@ public sealed partial class PackItem(int index) : ObservableObject
 public sealed partial class CellsViewModel : ObservableObject
 {
     private const double FullScaleMv = 60;
-    private static readonly Brush[] Palette = CreatePalette();
+    private Brush[] _palette = CreatePalette();
+    private BmsSnapshot? _last;
+
+    public CellsViewModel() => Theme.Changed += () =>
+    {
+        _palette = CreatePalette();
+        if (_last is not null)
+        {
+            Update(_last);
+        }
+    };
 
     public IReadOnlyList<PackItem> Packs { get; } = Enumerable.Range(0, PackLayout.PackCount).Select(i => new PackItem(i)).ToList();
 
@@ -53,6 +64,8 @@ public sealed partial class CellsViewModel : ObservableObject
             return; // 全部电芯帧还没收齐
         }
 
+        _last = bms;
+
         var average = cells.Average(c => c);
         for (var p = 0; p < Packs.Count; p++)
         {
@@ -63,7 +76,7 @@ public sealed partial class CellsViewModel : ObservableObject
                 var mv = cells[offset + i];
                 var item = pack.Cells[i];
                 item.Voltage = mv.ToString();
-                item.Background = Palette[ColorIndex(mv - average)];
+                item.Background = _palette[ColorIndex(mv - average)];
                 item.ToolTip = $"{PackLayout.DescribeCell(offset + i)}：{mv} mV（偏差 {mv - average:+0;-0;0} mV）";
             }
 
@@ -80,17 +93,17 @@ public sealed partial class CellsViewModel : ObservableObject
                   $"最低 {min} mV（{PackLayout.DescribeCell(Array.IndexOf(all, min))}）    压差 {max - min} mV";
     }
 
-    private static int ColorIndex(double deviation)
+    private int ColorIndex(double deviation)
     {
         var t = Math.Clamp(deviation / FullScaleMv, -1, 1);
-        return (int)Math.Round((t + 1) / 2 * (Palette.Length - 1));
+        return (int)Math.Round((t + 1) / 2 * (_palette.Length - 1));
     }
 
     private static Brush[] CreatePalette()
     {
-        var low = Color.FromRgb(0x5B, 0x9B, 0xE6);
-        var middle = Color.FromRgb(0xCD, 0xEB, 0xD3);
-        var high = Color.FromRgb(0xF0, 0x7A, 0x4B);
+        var low = Theme.Color("CellLowColor");
+        var middle = Theme.Color("CellMiddleColor");
+        var high = Theme.Color("CellHighColor");
         return Enumerable.Range(0, 41).Select(i =>
         {
             var t = i / 20.0 - 1;
