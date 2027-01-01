@@ -1,0 +1,9 @@
+{
+  "name": "内置电表",
+  "readFunction": 3,
+  "points": {
+    "Power": { "address": 0, "type": "Int32", "scale": 0.1 },
+    "ImportedEnergy": { "address": 2, "type": "UInt32", "scale": 0.1 },
+    "ExportedEnergy": { "address": 4, "type": "UInt32", "scale": 0.1 }
+  }
+}

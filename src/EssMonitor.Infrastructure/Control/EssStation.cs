@@ -30,6 +30,7 @@ public enum ControlMode
 /// <summary>
 /// 界面一次刷新需要的全部状态。ShutdownIncomplete 表示停机有步骤没完成，设备可能还在运行。
 /// HasMeter 表示接了并网点电表，Meter 在电表离线时为 null。
+/// PcsProblem、MeterProblem 是能连上但读不到有效数据的原因。
 /// </summary>
 public sealed record StationView(
     StationState State,
@@ -44,7 +45,9 @@ public sealed record StationView(
     CanStatistics Can,
     bool ShutdownIncomplete,
     bool HasMeter,
-    MeterSnapshot? Meter)
+    MeterSnapshot? Meter,
+    string? PcsProblem,
+    string? MeterProblem)
 {
     /// <summary>厂区负荷 = 并网点功率 + PCS 功率。</summary>
     public double? LoadKw => EssStation.LoadOf(Meter, Pcs);
@@ -164,7 +167,7 @@ public sealed class EssStation : IAsyncDisposable
         {
             return new StationView(_state, bmsOnline && bms.IsComplete ? bms : null, pcsOnline ? _pcs.GetSnapshot() : null,
                 bmsOnline, pcsOnline, _requested, _dispatched, _limitReason, Alarms.Active, _bms.GetStatistics(), _shutdownIncomplete,
-                _meter is not null, OnlineMeter());
+                _meter is not null, OnlineMeter(), _pcs.Problem, _meter?.Problem);
         }
     }
 
@@ -194,6 +197,11 @@ public sealed class EssStation : IAsyncDisposable
 
             var ct = startCts.Token;
             await _pcs.SetWatchdogAsync(Watchdog, ct);
+            if (Watchdog > TimeSpan.Zero && !_pcs.HasWatchdog)
+            {
+                Log("看门狗", "不可用：PCS 寄存器表没有心跳，上位机断开后 PCS 不会自行停机");
+            }
+
             await _pcs.SetPowerAsync(0, ct);
             if (!_bms.GetSnapshot().ContactorClosed)
             {
@@ -350,7 +358,7 @@ public sealed class EssStation : IAsyncDisposable
         }
 
         return !_bms.IsOnline || !_bms.GetSnapshot().IsComplete ? "BMS 未就绪"
-            : !_pcs.IsOnline ? "PCS 未就绪"
+            : !_pcs.IsOnline ? _pcs.Problem is { } reason ? $"PCS 未就绪：{reason}" : "PCS 未就绪"
             : Alarms.FirstCritical is { } alarm ? $"存在二级告警：{alarm.Message}"
             : null;
     }

@@ -70,7 +70,7 @@ public enum PcsRunState : ushort
     Fault = 2,
 }
 
-/// <summary>PCS（储能变流器）状态快照。功率放电为正。</summary>
+/// <summary>PCS（储能变流器）状态快照。功率放电为正。设备没有提供的测量值为 NaN。</summary>
 public sealed record PcsSnapshot
 {
     public DateTimeOffset Time { get; init; }
@@ -84,7 +84,10 @@ public sealed record PcsSnapshot
     public double IgbtTemperature { get; init; }
     public double ChargedKwh { get; init; }
     public double DischargedKwh { get; init; }
-    public ushort FaultCode { get; init; }
+    public uint FaultCode { get; init; }
+
+    /// <summary>因为收不到上位机心跳而自行停机。</summary>
+    public bool WatchdogTripped { get; init; }
     public double PowerSetpointKw { get; init; }
 }
 

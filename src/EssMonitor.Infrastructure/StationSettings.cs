@@ -9,6 +9,8 @@ using EssMonitor.Infrastructure.Control;
 using EssMonitor.Infrastructure.Meter;
 using EssMonitor.Infrastructure.Pcs;
 using EssMonitor.Protocol.Bms;
+using EssMonitor.Protocol.Meter;
+using EssMonitor.Protocol.Pcs;
 using Microsoft.Extensions.Logging;
 
 namespace EssMonitor.Infrastructure;
@@ -27,6 +29,9 @@ public sealed record StationSettings
 
     /// <summary>外部 DBC 文件，空表示用内置的。</summary>
     public string DbcFile { get; init; } = "";
+
+    /// <summary>外部 PCS 寄存器表（JSON），空表示用内置的。</summary>
+    public string PcsMapFile { get; init; } = "";
 
     /// <summary>PCS 多少秒收不到上位机心跳就自行停机，0 为关闭。</summary>
     public int WatchdogSeconds { get; init; } = 10;
@@ -65,13 +70,16 @@ public sealed record StationSettings
             : Grid.Validate();
     }
 
+    /// <exception cref="FormatException">DBC 或寄存器表读不了或内容不对。</exception>
     public EssStation CreateStation(ILoggerFactory loggers, out ICanBus bus)
     {
-        var dbc = DbcFile.Length > 0 ? BmsProtocol.LoadExternal(DbcFile) : null;
+        var dbc = LoadFile("DBC 文件", DbcFile, BmsProtocol.LoadExternal);
+        var pcsMap = LoadFile("PCS 寄存器表", PcsMapFile, PcsRegisterMap.Load);
+        var meterMap = Grid.Enabled ? LoadFile("电表寄存器表", Grid.MeterMapFile, MeterRegisterMap.Load) : null;
         var canLogger = loggers.CreateLogger("CAN");
         bus = UseSerialCan ? SlcanBus.OverSerial(SerialPort, BaudRate, canLogger) : SlcanBus.OverTcp(CanHost, CanPort, canLogger);
-        var pcs = new PcsClient(PcsHost, PcsPort, PcsUnitId, loggers.CreateLogger("PCS"));
-        var meter = Grid.Enabled ? new MeterClient(Grid.MeterHost, Grid.MeterPort, Grid.MeterUnitId, loggers.CreateLogger("Meter")) : null;
+        var pcs = new PcsClient(PcsHost, PcsPort, PcsUnitId, loggers.CreateLogger("PCS"), map: pcsMap);
+        var meter = Grid.Enabled ? new MeterClient(Grid.MeterHost, Grid.MeterPort, Grid.MeterUnitId, loggers.CreateLogger("Meter"), map: meterMap) : null;
         var station = new EssStation(bus, pcs, new AlarmEngine(Thresholds), loggers.CreateLogger("Station"), dbc: dbc, meter: meter)
         {
             Watchdog = TimeSpan.FromSeconds(WatchdogSeconds),
@@ -80,6 +88,18 @@ public sealed record StationSettings
         station.Grid.Options = Grid;
         (station.Limiter.MinSoc, station.Limiter.MaxSoc) = (MinSoc, MaxSoc);
         return station;
+    }
+
+    private static T? LoadFile<T>(string what, string path, Func<string, T> load) where T : class
+    {
+        try
+        {
+            return path.Length > 0 ? load(path) : null;
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
+        {
+            throw new FormatException($"{what}不可用：{ex.Message}", ex);
+        }
     }
 }
 

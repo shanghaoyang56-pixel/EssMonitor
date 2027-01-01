@@ -256,7 +256,7 @@ public sealed class StationIntegrationTests : IAsyncLifetime
         await WaitAsync(() => Station.GetView() is { Bms: not null, Pcs: not null }, "上线");
         Assert.Equal(StationState.Stopped, Station.State);
         Assert.Null(await Station.StartAsync());
-        Assert.Equal(0, Plant.GetPcs().FaultCode);
+        Assert.Equal(0u, Plant.GetPcs().FaultCode);
     }
 
     [Fact]

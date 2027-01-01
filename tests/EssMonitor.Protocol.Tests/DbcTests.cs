@@ -143,9 +143,8 @@ public class DbcTests
             ChargedKwh = 12345.6, DischargedKwh = 7000.1, FaultCode = 7, PowerSetpointKw = -90,
         };
 
-        var decoded = PcsRegisterMap.DecodeMeasurements(
-            PcsRegisterMap.EncodeMeasurements(s), PcsRegisterMap.EncodeSetpoint(-90), time);
-
-        Assert.Equal(s, decoded);
+        var map = PcsRegisterMap.BuiltIn;
+        var setpoint = map.Points[PcsRegisterMap.PowerSetpoint];
+        Assert.Equal(s, map.Decode(RegisterMapTests.Flatten(map.EncodeMeasurements(s)), RegisterMapTests.Flatten([(setpoint.Address, setpoint.Encode(-90))]), time));
     }
 }

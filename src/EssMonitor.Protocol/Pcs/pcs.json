@@ -1,0 +1,29 @@
+{
+  "name": "内置 PCS",
+  "readFunction": 3,
+  "writeFunction": 6,
+  "maxGap": 2,
+  "points": {
+    "RunState": { "address": 0 },
+    "ActivePower": { "address": 1, "type": "Int16", "scale": 0.1 },
+    "ReactivePower": { "address": 2, "type": "Int16", "scale": 0.1 },
+    "GridVoltage": { "address": 3, "scale": 0.1 },
+    "GridFrequency": { "address": 4, "scale": 0.01 },
+    "DcVoltage": { "address": 5, "scale": 0.1 },
+    "DcCurrent": { "address": 6, "type": "Int16", "scale": 0.1 },
+    "IgbtTemperature": { "address": 7, "type": "Int16", "scale": 0.1 },
+    "ChargedEnergy": { "address": 8, "type": "UInt32", "scale": 0.1 },
+    "DischargedEnergy": { "address": 10, "type": "UInt32", "scale": 0.1 },
+    "FaultCode": { "address": 12 },
+    "RunCommand": { "address": 100 },
+    "PowerSetpoint": { "address": 101, "type": "Int16", "scale": 0.1 },
+    "FaultReset": { "address": 102 },
+    "Heartbeat": { "address": 103 },
+    "WatchdogTimeout": { "address": 104 }
+  },
+  "runStates": { "0": "Stopped", "1": "Running", "2": "Fault" },
+  "startValue": 1,
+  "stopValue": 0,
+  "resetValue": 1,
+  "watchdogTripCode": 144
+}

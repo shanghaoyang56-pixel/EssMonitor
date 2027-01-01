@@ -1,37 +1,41 @@
 using EssMonitor.Core.Models;
+using EssMonitor.Protocol.Modbus;
 
 namespace EssMonitor.Protocol.Meter;
 
-/// <summary>
-/// 并网点电表的 Modbus TCP 保持寄存器表，地址从 0 开始，只读，32 位数高字在前。完整表格见 docs/protocol.md。
-/// </summary>
-public static class MeterRegisterMap
+/// <summary>并网点电表的寄存器表，只读。内置的见 meter.json；换电表时提供外部 JSON 文件。</summary>
+public sealed record MeterRegisterMap : RegisterMap
 {
     public const byte UnitId = 1;
-    public const ushort Start = 0;
-    public const ushort Length = 6;
 
-    public static ushort[] Encode(MeterSnapshot s)
+    private static readonly string[] Names = ["Power", "ImportedEnergy", "ExportedEnergy"];
+
+    public static MeterRegisterMap BuiltIn { get; } = LoadEmbedded<MeterRegisterMap>("meter.json");
+
+    public IReadOnlyList<RegisterBlock> Blocks => BlocksFor(Names);
+
+    public static MeterRegisterMap Load(string path) => Load<MeterRegisterMap>(path);
+
+    public static MeterRegisterMap Parse(string json) => Parse<MeterRegisterMap>(json);
+
+    public override string? Validate() => ValidatePoints(["Power"], Names, ["Power"]);
+
+    public MeterSnapshot Decode(IReadOnlyDictionary<int, ushort> registers, DateTimeOffset time)
     {
-        var power = unchecked((uint)(int)Math.Clamp(Math.Round(s.PowerKw * 10), int.MinValue, int.MaxValue));
-        var imported = (uint)Math.Round(s.ImportedKwh * 10);
-        var exported = (uint)Math.Round(s.ExportedKwh * 10);
-        return [(ushort)(power >> 16), (ushort)power, (ushort)(imported >> 16), (ushort)imported, (ushort)(exported >> 16), (ushort)exported];
-    }
-
-    public static MeterSnapshot Decode(ReadOnlySpan<ushort> r, DateTimeOffset time)
-    {
-        if (r.Length < Length)
-        {
-            throw new InvalidDataException($"电表数据应为 {Length} 个寄存器，实际 {r.Length} 个");
-        }
-
+        var power = Points["Power"].Decode(registers);
         return new MeterSnapshot
         {
             Time = time,
-            PowerKw = unchecked((int)((uint)r[0] << 16 | r[1])) / 10.0,
-            ImportedKwh = ((uint)r[2] << 16 | r[3]) / 10.0,
-            ExportedKwh = ((uint)r[4] << 16 | r[5]) / 10.0,
+            PowerKw = double.IsFinite(power) ? power : throw new InvalidDataException("Power 不是有效数字"),
+            ImportedKwh = Value("ImportedEnergy", registers, double.NaN),
+            ExportedKwh = Value("ExportedEnergy", registers, double.NaN),
         };
+    }
+
+    /// <summary>模拟器用：把快照编码成 (地址, 寄存器值)。</summary>
+    public IEnumerable<(ushort Address, ushort[] Values)> Encode(MeterSnapshot s)
+    {
+        (string Name, double Value)[] values = [("Power", s.PowerKw), ("ImportedEnergy", s.ImportedKwh), ("ExportedEnergy", s.ExportedKwh)];
+        return values.Where(v => Points.ContainsKey(v.Name)).Select(v => (Points[v.Name].Address, Points[v.Name].Encode(v.Value)));
     }
 }

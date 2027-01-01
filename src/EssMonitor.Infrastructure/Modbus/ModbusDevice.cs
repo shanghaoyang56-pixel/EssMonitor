@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using EssMonitor.Core.Models;
+using EssMonitor.Protocol.Modbus;
 using Microsoft.Extensions.Logging;
 using NModbus;
 
@@ -26,10 +27,14 @@ public abstract class ModbusDevice(string name, string host, int port, byte unit
     private TcpClient? _tcp;
     private long _lastPoll;
     private long _errors;
+    private volatile string? _problem;
 
     public string DisplayName => $"{host}:{port} #{unitId}";
     public LinkState State { get; private set; } = LinkState.Disconnected;
     public long Errors => Interlocked.Read(ref _errors);
+
+    /// <summary>连接正常但读不到有效数据的原因，多半是寄存器表和设备不符；正常时为 null。</summary>
+    public string? Problem => _problem;
 
     public event Action<LinkState>? StateChanged;
 
@@ -69,13 +74,39 @@ public abstract class ModbusDevice(string name, string host, int port, byte unit
     /// <summary>读一轮数据并更新快照。已独占连接，直接用 master 读写即可。</summary>
     protected abstract Task ReadAsync(IModbusMaster master);
 
-    protected async Task WriteAsync(ushort address, ushort value, CancellationToken ct)
+    /// <summary>读若干段连续寄存器，返回 地址 → 值。</summary>
+    protected async Task<Dictionary<int, ushort>> ReadBlocksAsync(IModbusMaster master, int function, IEnumerable<RegisterBlock> blocks)
+    {
+        var registers = new Dictionary<int, ushort>();
+        foreach (var (start, count) in blocks)
+        {
+            try
+            {
+                var values = function == 4
+                    ? await master.ReadInputRegistersAsync(unitId, start, count)
+                    : await master.ReadHoldingRegistersAsync(unitId, start, count);
+                for (var i = 0; i < values.Length; i++)
+                {
+                    registers[start + i] = values[i];
+                }
+            }
+            catch (SlaveException ex)
+            {
+                throw new InvalidDataException($"设备拒绝读寄存器 {start}–{start + count - 1}（功能码 {function}，异常码 {ex.SlaveExceptionCode}）", ex);
+            }
+        }
+
+        return registers;
+    }
+
+    /// <param name="multiple">用功能码 16 写；超过一个寄存器时总是用 16。</param>
+    protected async Task WriteAsync(ushort address, ushort[] values, bool multiple, CancellationToken ct)
     {
         await _io.WaitAsync(ct);
         try
         {
             var master = _master ?? throw new IOException($"{name} 未连接");
-            await master.WriteSingleRegisterAsync(unitId, address, value);
+            await WriteAsync(master, address, values, multiple);
         }
         catch (SlaveException ex)
         {
@@ -96,6 +127,12 @@ public abstract class ModbusDevice(string name, string host, int port, byte unit
             _io.Release();
         }
     }
+
+    /// <summary>已独占连接时（ReadAsync 里）用的写法。</summary>
+    protected Task WriteAsync(IModbusMaster master, ushort address, ushort[] values, bool multiple) =>
+        multiple || values.Length > 1
+            ? master.WriteMultipleRegistersAsync(unitId, address, values)
+            : master.WriteSingleRegisterAsync(unitId, address, values[0]);
 
     private async Task ConnectionLoopAsync()
     {
@@ -135,6 +172,7 @@ public abstract class ModbusDevice(string name, string host, int port, byte unit
                 if (!ct.IsCancellationRequested)
                 {
                     Interlocked.Increment(ref _errors);
+                    _problem = null; // 已经是连接问题，不再显示之前的数据问题
                     logger.LogWarning("{Device} 连接失败或断开：{Message}", name, ex.Message);
                 }
             }
@@ -169,12 +207,17 @@ public abstract class ModbusDevice(string name, string host, int port, byte unit
         {
             await ReadAsync(master);
             Interlocked.Exchange(ref _lastPoll, Time.GetTimestamp());
+            _problem = null;
         }
-        catch (SlaveException ex)
+        catch (Exception ex) when (ex is SlaveException or InvalidDataException)
         {
-            // 从站返回异常码，连接本身没问题，下个周期再读。
+            // 从站返回异常码，或数据和寄存器表对不上。连接本身没问题，下个周期再读；同样的问题只记一次，避免刷屏。
             Interlocked.Increment(ref _errors);
-            logger.LogWarning("{Device} 异常响应：{Message}", name, ex.Message);
+            if (_problem != ex.Message)
+            {
+                _problem = ex.Message;
+                logger.LogWarning("{Device} 数据无效：{Message}", name, ex.Message);
+            }
         }
         finally
         {

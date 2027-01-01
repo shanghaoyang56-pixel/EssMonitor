@@ -39,6 +39,9 @@ foreach ($project in "src/EssMonitor.App", "src/EssMonitor.Simulator") {
 
 Copy-Item (Join-Path $root "README.md") $stage
 Copy-Item (Join-Path $root "docs/protocol.md") $stage
+Copy-Item (Join-Path $root "docs/maps") $stage -Recurse
+Copy-Item (Join-Path $root "src/EssMonitor.Protocol/Pcs/pcs.json") (Join-Path $stage "maps/pcs-builtin.json")
+Copy-Item (Join-Path $root "src/EssMonitor.Protocol/Meter/meter.json") (Join-Path $stage "maps/meter-builtin.json")
 
 $zip = Join-Path $out "EssMonitor-$Runtime.zip"
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip

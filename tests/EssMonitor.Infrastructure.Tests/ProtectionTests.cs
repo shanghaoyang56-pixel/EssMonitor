@@ -125,7 +125,7 @@ public sealed class ProtectionTests : IAsyncLifetime
     {
         await StartRunningAsync(40, watchdogSeconds: 1);
         await Task.Delay(5000);
-        Assert.Equal(0, Plant.GetPcs().FaultCode);
+        Assert.Equal(0u, Plant.GetPcs().FaultCode);
         Assert.Equal(StationState.Running, _station.State);
     }
 

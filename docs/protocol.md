@@ -81,7 +81,53 @@ T 18010001 8 471F13FD5826C5F5 \r
 
 上限降低时立即生效，升高时每秒最多放开 10 kW。电表离线时，受限方向的上限为 0。
 
-## 4. 云平台：MQTT
+## 4. 更换 PCS 和电表的寄存器表
+
+上面两张表是内置的，对应 [`pcs.json`](../src/EssMonitor.Protocol/Pcs/pcs.json) 和 [`meter.json`](../src/EssMonitor.Protocol/Meter/meter.json)。换设备时按说明书另写一份 JSON，在“设置 → Modbus 寄存器表”里选择，不用改代码。[`docs/maps`](maps) 里有两份虚构的例子，演示了各种写法。文件里可以写 `//` 注释。
+
+每个数据点：
+
+| 字段 | 含义 | 默认 |
+| --- | --- | --- |
+| `address` | 协议地址，从 0 开始。说明书写 40001 的填 0 | 必填 |
+| `type` | `UInt16`、`Int16`、`UInt32`、`Int32`、`Float32` | `UInt16` |
+| `scale` | 工程值 = 原始值 × `scale`，可以为负 | 1 |
+| `lowWordFirst` | 32 位数低字在前 | `false` |
+
+工程值统一用 kW、kvar、V、A、Hz、°C、kWh、秒。设备以 W 为单位时 `scale` 填 0.001；**功率方向和本项目相反时，`scale` 填负数**。
+
+PCS 的数据点：
+
+| 数据点 | 说明 |
+| --- | --- |
+| `RunState`、`ActivePower`、`RunCommand`、`PowerSetpoint` | 必填 |
+| `FaultReset` | 没有时，PCS 故障只能就地复位 |
+| `Heartbeat` | 没有时，上位机断开后 PCS 不会自行停机，每次启动都会记录一条提醒 |
+| `WatchdogTimeout` | 设备时限固定、不能设置时不填；这时每 1 秒左右写一次心跳 |
+| `ChargedEnergy`、`DischargedEnergy` | 没有时，电量和收益报表没有数据 |
+| `ReactivePower`、`GridVoltage`、`GridFrequency`、`DcVoltage`、`DcCurrent`、`IgbtTemperature`、`FaultCode` | 可选 |
+
+PCS 的其他字段：
+
+| 字段 | 含义 | 默认 |
+| --- | --- | --- |
+| `readFunction` | 读测量点的功能码，3 或 4。控制点总是用 3 回读 | 3 |
+| `writeFunction` | 写单个寄存器的功能码，6 或 16。32 位的点总是用 16 | 6 |
+| `maxGap` | 两个点之间空着不超过这么多个寄存器时合并读取 | 0 |
+| `runStates` | 运行状态原始值 → `Stopped`、`Running`、`Fault`，三种都要有，可以多个值对应一种 | 必填 |
+| `startValue`、`stopValue`、`resetValue` | 启动、停机、故障复位写入的值 | 1、0、1 |
+| `watchdogTripCode` | 因收不到心跳而停机的故障码，只影响告警文字 | 无 |
+
+电表的数据点是 `Power`（必填，取电为正）、`ImportedEnergy`、`ExportedEnergy`，另外只有 `readFunction` 和 `maxGap` 两个字段。
+
+选择文件和连接时都会检查：字段名拼错、缺少必填点、控制点地址重叠、启停值写不进寄存器等都会报错。检查不出来的是地址、系数或方向本身抄错，所以**第一次接真实设备时**：
+
+1. 先只连接、不启动，核对状态、电压、频率和功率读数与设备面板一致。
+2. 用 5 kW 左右的小功率试充和试放，确认方向正确，再核对停机和看门狗。
+
+设备拒绝读取某段寄存器，或者运行状态是 `runStates` 里没有的值时，按通信中断处理，原因显示在状态栏。
+
+## 5. 云平台：MQTT
 
 QoS 1，JSON，UTF-8。主题前缀为 `ess/{站号}/`。
 
@@ -99,7 +145,7 @@ QoS 1，JSON，UTF-8。主题前缀为 `ess/{站号}/`。
 
 `ts` 是 Unix 毫秒。`meterPower` 是并网点功率，没接电表或电表离线时为 `null`。消息可能重复投递，云端用“站号 + ts”去重，告警再加上 `code` 和 `recovered`。补传的历史数据和实时数据走同一主题，以 `ts` 为准。
 
-## 5. 告警阈值（默认值，可在设置页修改）
+## 6. 告警阈值（默认值，可在设置页修改）
 
 | 项目 | 一级（提示） | 二级（保护停机） |
 | --- | --- | --- |

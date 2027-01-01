@@ -265,7 +265,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is FormatException or System.IO.IOException or UnauthorizedAccessException)
         {
-            Message = $"DBC 文件不可用：{ex.Message}";
+            Message = ex.Message;
             return;
         }
 
@@ -491,6 +491,8 @@ public sealed partial class MainViewModel : ObservableObject
         var can = view.Can;
         StatusBar = $"CAN 收 {can.Received} 帧状态报文，丢 {can.Lost}，格式错误 {can.ParseErrors}，接收率 {can.ReceiveRate:P2}" +
                     (_uplink is { } u ? $"    MQTT {(u.IsConnected ? "已连接" : "未连接")}，已上报 {u.Sent}，待发 {u.Pending}" : "") +
+                    (!view.PcsOnline && view.PcsProblem is { } pcs ? $"    PCS：{pcs}" : "") +
+                    (view.HasMeter && view.Meter is null && view.MeterProblem is { } meter ? $"    电表：{meter}" : "") +
                     (_recorder.LastError is { } e ? $"    写库失败：{e}" : "");
     }
 
@@ -513,14 +515,17 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (view.Pcs is { } p)
         {
-            GridText = $"{p.GridVoltage:0.0} V    {p.GridFrequency:0.00} Hz";
+            GridText = $"{Format(p.GridVoltage, "0.0")} V    {Format(p.GridFrequency, "0.00")} Hz";
             EnergyText = $"充 {p.ChargedKwh:0.0} / 放 {p.DischargedKwh:0.0} kWh";
         }
 
         MeterText = view.Meter is not { } m ? "电表离线"
             : $"{(m.PowerKw < 0 ? "倒送" : "取电")} {Math.Abs(m.PowerKw):0.0} kW" + (view.LoadKw is { } load ? $"    负荷 {load:0.0} kW" : "") +
-              $"\n累计取电 {m.ImportedKwh:0.0} / 倒送 {m.ExportedKwh:0.0} kWh";
+              $"\n累计取电 {Format(m.ImportedKwh, "0.0")} / 倒送 {Format(m.ExportedKwh, "0.0")} kWh";
     }
+
+    /// <summary>设备没有提供的测量值是 NaN，显示成 --。</summary>
+    private static string Format(double value, string format) => double.IsFinite(value) ? value.ToString(format) : "--";
 
     private void DrainQueues(StationView view)
     {

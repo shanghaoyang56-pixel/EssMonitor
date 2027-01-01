@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using EssMonitor.Protocol.Bms;
 using EssMonitor.Protocol.Can;
 using EssMonitor.Protocol.Meter;
+using EssMonitor.Protocol.Modbus;
 using EssMonitor.Protocol.Pcs;
 using NModbus;
 
@@ -38,6 +39,10 @@ public sealed record SimulatorOptions
 
     /// <summary>BMS 使用的 DBC，默认用内置的。</summary>
     public DbcDatabase Dbc { get; init; } = BmsProtocol.Dbc;
+
+    public PcsRegisterMap PcsMap { get; init; } = PcsRegisterMap.BuiltIn;
+
+    public MeterRegisterMap MeterMap { get; init; } = MeterRegisterMap.BuiltIn;
 
     public FaultScenario Fault { get; init; }
 
@@ -94,9 +99,9 @@ public sealed class SimulatorHost : IAsyncDisposable
         }
 
         _modbusListener.Start();
-        _log($"PCS：Modbus TCP，端口 {ModbusPort}，从站地址 {PcsRegisterMap.UnitId}");
+        _log($"PCS：Modbus TCP，端口 {ModbusPort}，从站地址 {PcsRegisterMap.UnitId}，寄存器表：{_options.PcsMap.Name}");
         _meterListener.Start();
-        _log($"并网点电表：Modbus TCP，端口 {MeterPort}，从站地址 {MeterRegisterMap.UnitId}，负荷 {_options.LoadKw} kW");
+        _log($"并网点电表：Modbus TCP，端口 {MeterPort}，从站地址 {MeterRegisterMap.UnitId}，负荷 {_options.LoadKw} kW，寄存器表：{_options.MeterMap.Name}");
         _tasks.Add(PlantLoopAsync(_cts.Token));
         _tasks.Add(MeterLoopAsync(_cts.Token));
         _tasks.Add(ModbusLoopAsync(_cts.Token));
@@ -154,13 +159,23 @@ public sealed class SimulatorHost : IAsyncDisposable
         using var network = factory.CreateSlaveNetwork(_meterListener);
         var slave = factory.CreateSlave(MeterRegisterMap.UnitId);
         network.AddSlave(slave);
-        slave.DataStore.HoldingRegisters.WritePoints(MeterRegisterMap.Start, MeterRegisterMap.Encode(Site.GetMeter()));
+        var map = _options.MeterMap;
+        Publish(slave, map, map.Encode(Site.GetMeter()));
         _ = network.ListenAsync().ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // 原因见 ModbusLoopAsync
 
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
         while (await timer.WaitForNextTickAsync(ct))
         {
-            slave.DataStore.HoldingRegisters.WritePoints(MeterRegisterMap.Start, MeterRegisterMap.Encode(Site.GetMeter()));
+            Publish(slave, map, map.Encode(Site.GetMeter()));
+        }
+    }
+
+    private static void Publish(IModbusSlave slave, RegisterMap map, IEnumerable<(ushort Address, ushort[] Values)> points)
+    {
+        var registers = map.ReadFunction == 4 ? slave.DataStore.InputRegisters : slave.DataStore.HoldingRegisters;
+        foreach (var (address, values) in points)
+        {
+            registers.WritePoints(address, values);
         }
     }
 
@@ -177,42 +192,60 @@ public sealed class SimulatorHost : IAsyncDisposable
         // 退出时由 network.Dispose 和 DisposeAsync 里的 Stop 结束监听；停止监听时会抛异常，忽略。
         _ = network.ListenAsync().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
 
-        ushort lastRun = 0;
-        ushort lastHeartbeat = 0;
+        var map = _options.PcsMap;
+        var running = false;
+        double? lastHeartbeat = null;
         var heartbeatAt = Environment.TickCount64;
+
+        // 读一个控制点；寄存器表没有这一项时返回 null。
+        double? Control(string name)
+        {
+            if (!map.Points.TryGetValue(name, out var point))
+            {
+                return null;
+            }
+
+            var values = registers.ReadPoints(point.Address, (ushort)point.Length);
+            return point.Decode(values.Select((v, n) => (Key: point.Address + n, v)).ToDictionary(x => x.Key, x => x.v));
+        }
+
+        void SetControl(string name, double value) => registers.WritePoints(map.Points[name].Address, map.Points[name].Encode(value));
+
+        SetControl(PcsRegisterMap.RunCommand, map.StopValue);
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
         while (await timer.WaitForNextTickAsync(ct))
         {
-            var control = registers.ReadPoints(PcsRegisterMap.ControlStart, PcsRegisterMap.ControlLength);
-            if (control[2] == 1)
+            if (Control(PcsRegisterMap.FaultReset) == map.ResetValue)
             {
                 Plant.ResetPcsFault();
-                registers.WritePoints(PcsRegisterMap.FaultReset, [0]);
+                SetControl(PcsRegisterMap.FaultReset, 0);
                 _log("PCS 故障复位");
             }
 
-            if (control[0] != lastRun)
+            var run = Control(PcsRegisterMap.RunCommand) == map.StartValue;
+            if (run != running)
             {
-                lastRun = control[0];
-                Plant.SetPcs(lastRun == 1);
-                _log(lastRun == 1 ? "PCS 启动" : "PCS 停机");
+                running = run;
+                Plant.SetPcs(running);
+                _log(running ? "PCS 启动" : "PCS 停机");
             }
 
-            if (control[3] != lastHeartbeat || lastRun == 0)
+            var (heartbeat, timeout) = (Control(PcsRegisterMap.Heartbeat), Control(PcsRegisterMap.WatchdogTimeout));
+            if (heartbeat != lastHeartbeat || !running)
             {
-                lastHeartbeat = control[3];
+                lastHeartbeat = heartbeat;
                 heartbeatAt = Environment.TickCount64;
             }
-            else if (control[4] > 0 && Environment.TickCount64 - heartbeatAt > control[4] * 1000L)
+            else if (timeout > 0 && Environment.TickCount64 - heartbeatAt > timeout * 1000)
             {
-                lastRun = 0;
-                registers.WritePoints(PcsRegisterMap.RunCommand, [0]);
+                running = false;
+                SetControl(PcsRegisterMap.RunCommand, map.StopValue);
                 Plant.TripWatchdog();
-                _log($"看门狗超时：{control[4]} 秒没有收到上位机心跳，PCS 自行停机");
+                _log($"看门狗超时：{timeout} 秒没有收到上位机心跳，PCS 自行停机");
             }
 
-            Plant.SetPower(PcsRegisterMap.DecodeSetpoint(control[1]));
-            registers.WritePoints(PcsRegisterMap.MeasurementStart, PcsRegisterMap.EncodeMeasurements(Plant.GetPcs()));
+            Plant.SetPower(Control(PcsRegisterMap.PowerSetpoint)!.Value);
+            Publish(slave, map, map.EncodeMeasurements(Plant.GetPcs()));
         }
     }
 }

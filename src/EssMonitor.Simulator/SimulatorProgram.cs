@@ -15,6 +15,8 @@ public static class SimulatorProgram
           --load <kW>         厂区负荷，默认 120
           --mqtt <端口>       启动内置 MQTT 服务器代替云平台，打印收到的消息
           --dbc <文件>        BMS 使用另一份 DBC，模拟更换 BMS 厂家
+          --pcs-map <文件>    PCS 使用另一份寄存器表（JSON），模拟更换 PCS 厂家
+          --meter-map <文件>  电表使用另一份寄存器表（JSON）
           --soc <0-100>       初始 SOC，默认 60
           --speed <倍数>      SOC 变化加速倍数，默认 1，演示可用 60
           --corrupt <0-1>     CAN 报文损坏概率
@@ -87,6 +89,8 @@ public static class SimulatorProgram
                 "--load" => o with { LoadKw = Num() },
                 "--mqtt" => o with { MqttPort = Int() },
                 "--dbc" => o with { Dbc = Protocol.Bms.BmsProtocol.LoadExternal(value) },
+                "--pcs-map" => o with { PcsMap = Protocol.Pcs.PcsRegisterMap.Load(value) },
+                "--meter-map" => o with { MeterMap = Protocol.Meter.MeterRegisterMap.Load(value) },
                 "--soc" => o with { InitialSoc = Num() },
                 "--speed" => o with { Speed = Num() },
                 "--corrupt" => o with { CorruptRate = Num() },

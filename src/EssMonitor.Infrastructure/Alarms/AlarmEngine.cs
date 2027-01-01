@@ -1,6 +1,5 @@
 using EssMonitor.Core;
 using EssMonitor.Core.Models;
-using EssMonitor.Protocol.Pcs;
 
 namespace EssMonitor.Infrastructure.Alarms;
 
@@ -81,7 +80,7 @@ public sealed class AlarmEngine
             new Rule("PCS_STOPPED", AlarmLevel.Critical, TimeSpan.FromSeconds(1.5),
                 (i, _) => i.Pcs is { } p ? i.ShouldRun && p.RunState == PcsRunState.Stopped : null,
                 (i, _) => !i.ShouldRun || i.Pcs is { RunState: PcsRunState.Running },
-                i => i.Pcs!.FaultCode == PcsRegisterMap.WatchdogFaultCode ? "PCS 看门狗超时，已自行停机" : "PCS 意外停机"),
+                i => i.Pcs!.WatchdogTripped ? "PCS 看门狗超时，已自行停机" : "PCS 意外停机"),
             new Rule(BmsOfflineCode, AlarmLevel.Critical, TimeSpan.Zero, (i, _) => !i.BmsOnline, (i, _) => i.BmsOnline, _ => "BMS 通信中断"),
             new Rule(BmsDataCode, AlarmLevel.Critical, TimeSpan.Zero, (i, _) => i.BmsMissing is not null, (i, _) => i.Bms is not null,
                 i => $"BMS 数据不完整，收不到 {i.BmsMissing}"),

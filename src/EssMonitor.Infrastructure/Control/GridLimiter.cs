@@ -10,6 +10,9 @@ public sealed record GridOptions
     public int MeterPort { get; init; } = 5021;
     public byte MeterUnitId { get; init; } = 1;
 
+    /// <summary>外部电表寄存器表（JSON），空表示用内置的。</summary>
+    public string MeterMapFile { get; init; } = "";
+
     /// <summary>防逆流：放电功率不超过负荷，不向电网倒送。</summary>
     public bool PreventExport { get; init; } = true;
 
