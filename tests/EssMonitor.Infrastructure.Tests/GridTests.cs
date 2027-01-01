@@ -190,7 +190,11 @@ public sealed class GridIntegrationTests : IAsyncLifetime
         _simulator.Site.LoadKw = 24;
         await WaitAsync(() => GridKw < -50, "负荷骤降造成短暂倒送", 2);
         await WaitAsync(() => GridKw >= 0, "消除倒送", 3);
-        var after = await ObserveGridAsync(5);
+
+        // 电表和 PCS 的读数不是同一时刻的，骤降后负荷会被短暂高估，刚恢复时可能在 0 附近擦一下；不能超过倒送告警的 1 kW。
+        var settling = await ObserveGridAsync(2);
+        Assert.True(settling.Min > -1, $"恢复过程中又倒送 {settling.Min:0.0} kW");
+        var after = await ObserveGridAsync(3);
         Assert.True(after.Min >= 0, $"又倒送 {after.Min:0.0} kW");
         Assert.InRange(PcsKw, 10, 24); // 仍在给剩余负荷供电，没有停机
         Assert.Equal(StationState.Running, _station.State);
